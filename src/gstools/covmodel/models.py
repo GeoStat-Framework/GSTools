@@ -257,13 +257,16 @@ class Exponential(CovModel):
         if self.dim == 1:
             return np.tan(np.pi / 2 * u) / self.len_rescaled
         if self.dim == 2:
-            u_power = np.divide(
-                1,
-                u**2,
-                out=np.full_like(u, np.inf),
-                where=np.logical_not(np.isclose(u, 0)),
+            one_minus_u = 1.0 - u
+            return (
+                np.divide(
+                    np.sqrt(u * (2.0 - u)),
+                    one_minus_u,
+                    out=np.full_like(u, np.inf),
+                    where=one_minus_u != 0.0,
+                )
+                / self.len_rescaled
             )
-            return np.sqrt(u_power - 1.0) / self.len_rescaled
         return None  # pragma: no cover
 
     def _has_cdf(self):
