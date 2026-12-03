@@ -77,6 +77,10 @@ jobs:
           conda install -n gstools-asv-driver -y -c conda-forge pip
           python -m pip install --upgrade pip asv
 
+      - name: Build Core API 8 for PR 428
+        if: github.event_name == 'pull_request' && github.event.number == 428
+        uses: ./.github/actions/core-api8-wheel
+
       - name: Configure PR commits and ASV branches
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
