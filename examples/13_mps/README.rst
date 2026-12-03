@@ -82,14 +82,14 @@ the MPS engine (`Rust <https://www.rust-lang.org/>`_).
 conditioning and shows why comparing local variation can be useful when hard
 data have a different absolute level than the TI. **Continuous conditioning
 with a bundled texture** uses the
-GAIA-UNIL ``stone`` training image and compares the simulated and training-image
+geone ``tiContinuous.txt`` training image and compares the simulated and training-image
 histograms. This is another reproduction of a published workflow. Its saved
 figure is displayed by default; regeneration took **157.7 seconds (about 2
 minutes 38 seconds)** on our machine using four threads and the example's
 sequential path.
 
 Finally, the 3D examples change the dimensionality rather than the variable
-type. **Large 3D multi-facies channel simulation** uses a five-facies GAIA-UNIL
+type. **Large 3D multi-facies channel simulation** uses a five-facies MPSlib
 Fluvsim crop with sparse conditioning points and paper-style validation plots
 for facies proportions and two-point correlation. **Roussillon-inspired Direct
 Sampling case study** closes the gallery with a real-data workflow combining a
