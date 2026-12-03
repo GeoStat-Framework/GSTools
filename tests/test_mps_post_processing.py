@@ -130,6 +130,18 @@ class TestPostPassesKeepConditioning(unittest.TestCase):
         self.assertEqual(out["a"][4, 5], 2.0)
 
 
+class TestPostProcessingInputIsolation(unittest.TestCase):
+    def test_override_array_is_a_private_copy(self):
+        pen = np.array([[0.0, 0.5], [0.5, 0.0]])
+        post = PostProcessing(1, overrides={"field": {"penalty_matrix": pen}})
+        pen[0, 1] = 0.9
+        self.assertEqual(post.overrides["field"]["penalty_matrix"][0, 1], 0.5)
+
+    def test_bool_passes_rejected(self):
+        with self.assertRaises(ValueError):
+            PostProcessing(True)
+
+
 class TestPostProcessingExports(unittest.TestCase):
     def test_exported_from_mps(self):
         self.assertIs(gs.mps.PostProcessing, PostProcessing)

@@ -11,7 +11,7 @@ The following classes and functions are provided
 
 import numpy as np
 
-from gstools.mps._validation import exact_count
+from gstools.mps._validation import exact_count, read_only_copy
 from gstools.mps.training_image import SEARCH_FIELDS
 
 __all__ = ["PostProcessing"]
@@ -27,13 +27,6 @@ def _validate_factor(value):
             f"PostProcessing: factor must be finite and > 0, got {value!r}"
         )
     return v
-
-
-def _read_only_copy(arr):
-    """Return a private, non-writeable copy of ``arr``."""
-    arr = np.array(arr)
-    arr.flags.writeable = False
-    return arr
 
 
 def _validate_path(value):
@@ -52,7 +45,7 @@ def _validate_path(value):
             "PostProcessing: an explicit path must be a 2-D (N, dim) array, "
             f"got shape {arr.shape!r}"
         )
-    return _read_only_copy(arr)
+    return read_only_copy(arr)
 
 
 def _validate_overrides(value):
@@ -78,7 +71,12 @@ def _validate_overrides(value):
                 f"{sorted(unknown)!r}; valid fields are "
                 f"{sorted(SEARCH_FIELDS)!r}."
             )
-        out[name] = dict(fields)
+        out[name] = {
+            k: read_only_copy(v)
+            if isinstance(v, (np.ndarray, list, tuple))
+            else v
+            for k, v in fields.items()
+        }
     return out
 
 
@@ -91,7 +89,7 @@ def _validate_mask(value):
         raise ValueError(
             f"PostProcessing: mask must be a boolean array or None, got dtype {arr.dtype!r}."
         )
-    return _read_only_copy(arr)
+    return read_only_copy(arr)
 
 
 class _ArrayRepr:

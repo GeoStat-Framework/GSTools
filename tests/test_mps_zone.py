@@ -24,6 +24,12 @@ class TestZoneConstruction(unittest.TestCase):
         self.assertIs(z.ti, ti)
         np.testing.assert_array_equal(z.where, mask)
 
+    def test_where_array_is_a_private_copy(self):
+        mask = np.zeros((5, 5), dtype=bool)
+        z = gs.mps.Zone(self._ti(), where=mask)
+        mask[0, 0] = True
+        self.assertFalse(z.where[0, 0])
+
     def test_non_ti_raises(self):
         with self.assertRaises(TypeError):
             gs.mps.Zone(np.zeros((5, 5)), where=np.ones((5, 5), dtype=bool))

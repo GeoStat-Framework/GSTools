@@ -71,11 +71,9 @@ def _build_dag_base(
         distance-sorted order ``_select_neighbors`` returned them;
         ``_gather_neighborhood`` unravels them back to ``(m, dim)`` coordinates.
 
-        Stored flat rather than as a list of ``N`` dicts of ``(m, dim)`` arrays
-        because that shape dominates memory on large grids: one cell index
-        (int32 below 2**31 cells, else ``intp``) replaces ``dim`` int64
-        coordinates, and the fixed stride removes the per-node dict/ndarray
-        object overhead.
+        The flat layout keeps memory small on large grids: each neighbour is
+        one cell index (int32 below 2**31 cells, else ``intp``), and the fixed
+        stride needs no per-node container objects.
 
         Selection uses the shared (global) ``max_radius`` -- a superset of any
         variable's own, possibly smaller, radius. The parallel engine reuses

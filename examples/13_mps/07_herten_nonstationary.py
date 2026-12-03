@@ -123,7 +123,7 @@ def validate_field(field, shape, categories):
 ###############################################################################
 # Each case creates a fresh generator and explicitly resets the same master
 # seed. The smoke profile in tests overrides controls; the full comparison uses
-# these reference defaults, including the inherited cleanup defaults.
+# these reference defaults, including one cleanup pass.
 def simulate_case(
     ti_data, rotated, shape=None, threads=2, n_neighbors=50, scan_fraction=0.3
 ):

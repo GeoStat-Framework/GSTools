@@ -1230,6 +1230,56 @@ class TestMVTransformsAndReporting(unittest.TestCase):
         )
 
 
+class TestTransformContract(unittest.TestCase):
+    def _ds(self, categorical=False):
+        data = np.indices((10, 10)).sum(axis=0) % 3.0
+        ti = TrainingImage(data, categorical=categorical)
+        return DirectSampling(MPSModel(ti, scan_fraction=0.5))
+
+    def test_store_and_process_accepted_positionally(self):
+        ds = self._ds()
+        ds([np.arange(6.0)] * 2, seed=1)
+        before = ds.field.copy()
+        out = ds.transform("normal_to_lognormal", "field", False)
+        np.testing.assert_allclose(out, np.exp(before))
+        np.testing.assert_array_equal(ds.field, before)  # store=False
+
+    def test_binary_with_explicit_levels_allowed(self):
+        ds = self._ds()
+        ds([np.arange(6.0)] * 2, seed=1)
+        out = ds.transform("binary", divide=1.0, upper=1, lower=0)
+        self.assertEqual(set(np.unique(out)), {0.0, 1.0})
+        with self.assertRaisesRegex(ValueError, "covariance model"):
+            ds.transform("binary", upper=1)
+        with self.assertRaisesRegex(ValueError, "covariance model"):
+            ds.transform("discrete")
+
+    def test_categorical_warning_survives_a_later_store_false_call(self):
+        ds = self._ds(categorical=True)
+        pos = [np.arange(6.0)] * 2
+        ds(pos, seed=1)
+        ds(pos, seed=2, store=False)
+        with self.assertWarnsRegex(UserWarning, "categorical"):
+            ds.transform("normal_to_lognormal", "field")
+
+    def test_bool_seeds_rejected(self):
+        with self.assertRaises(TypeError):
+            self._ds_with_seed(True)
+        ds = self._ds()
+        for kw in ("seed", "path_seed", "node_seed"):
+            with self.assertRaises(TypeError, msg=kw):
+                ds([np.arange(6.0)] * 2, **{kw: True})
+
+    def _ds_with_seed(self, seed):
+        ti = TrainingImage(np.zeros((6, 6)))
+        return DirectSampling(MPSModel(ti), seed)
+
+    def test_python_int_list_cond_val_checked_exactly(self):
+        ds = self._ds()
+        with self.assertRaisesRegex(ValueError, "not exactly"):
+            ds.set_condition([[1.0, 2.0], [1.0, 2.0]], [2**63 + 1, 1])
+
+
 class TestFieldApi(unittest.TestCase):
     """Mean/normalizer/trend and transform go through the inherited Field API."""
 

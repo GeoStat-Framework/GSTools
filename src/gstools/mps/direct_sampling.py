@@ -63,7 +63,9 @@ def _unset(seed, name="seed"):
     """``True`` for ``None`` or NaN; ints of any size are explicit seeds. ``name`` labels the error."""
     if seed is None:
         return True
-    if isinstance(seed, (int, np.integer)):
+    if isinstance(seed, (int, np.integer)) and not isinstance(
+        seed, (bool, np.bool_)
+    ):
         return False
     if isinstance(seed, (float, np.floating)):
         return bool(np.isnan(seed))
@@ -518,7 +520,6 @@ class DirectSampling(Field):
                 stacklevel=2,
             )
         out = []
-        self._stored_vars = {}
         per_var = any(
             isinstance(getattr(self, k), dict)
             for k in ("mean", "normalizer", "trend")
@@ -772,13 +773,16 @@ class DirectSampling(Field):
             for mat in mats:
                 _check_penalty_matrix_conditioning(v.name, mat, vals, context)
 
-    def transform(self, method, field="field", **kwargs):
+    def transform(
+        self, method, field="field", store=True, process=False, **kwargs
+    ):
         """Apply a field transformation to the stored field ``field``.
 
         Same as :meth:`Field.transform`; use the variable name as ``field``
         for multivariate output. Transformations that read the covariance
-        model (``binary``, ``discrete``, ``zinnharvey``, ``normal_force_moments``,
-        ``normal_to_uniform``, ``normal_to_arcsin``, ``normal_to_uquad``)
+        model (``discrete``, ``zinnharvey``, ``normal_force_moments``,
+        ``normal_to_uniform``, ``normal_to_arcsin``, ``normal_to_uquad``,
+        and ``binary`` unless ``upper`` and ``lower`` are given)
         raise :class:`ValueError`.
 
         Raises
@@ -786,14 +790,20 @@ class DirectSampling(Field):
         ValueError
             If ``method`` needs a covariance model.
         """
-        if str(method) in _MODEL_TRANSFORMS or str(method).endswith(
-            _MODEL_TRANSFORM_SUFFIXES
+        binary_ok = (
+            str(method) == "binary"
+            and kwargs.get("upper") is not None
+            and kwargs.get("lower") is not None
+        )
+        if not binary_ok and (
+            str(method) in _MODEL_TRANSFORMS
+            or str(method).endswith(_MODEL_TRANSFORM_SUFFIXES)
         ):
             raise ValueError(
                 f"DirectSampling.transform: {method!r} needs a covariance "
                 "model, which DirectSampling does not have."
             )
-        if kwargs.get("process") and any(
+        if process and any(
             isinstance(getattr(self, k), dict)
             for k in ("mean", "normalizer", "trend")
         ):
@@ -803,14 +813,16 @@ class DirectSampling(Field):
                 "yourself or use process=False."
             )
         var = self._stored_vars.get(field)
-        if var is not None and self._ti.variable(var).categorical:
+        if var in {v.name for v in self._ti.variables if v.categorical}:
             warnings.warn(
                 f"DirectSampling.transform: variable {var!r} is categorical; "
                 "the result leaves the training-image code set.",
                 UserWarning,
                 stacklevel=2,
             )
-        return super().transform(method, field=field, **kwargs)
+        return super().transform(
+            method, field=field, store=store, process=process, **kwargs
+        )
 
     @property
     def mps_model(self):

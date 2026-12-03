@@ -131,7 +131,7 @@ def plot_variation_result(field):
     fig.colorbar(im_a, cax=cax_ti, label="Training value")
 
     # b) Conditioning data
-    im_b = ax_cond.scatter(
+    ax_cond.scatter(
         cond_x,
         cond_y,
         c=cond_val,

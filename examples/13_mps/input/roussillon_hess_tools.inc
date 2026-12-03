@@ -34,17 +34,16 @@ The workflow uses the paper TI, transformed simulation grid, trend map,
 rotation map, and hard data. It reproduces the paper's layer-by-layer 2D
 stacking strategy, including optional vertical sampling between layers.
 
-Current GSTools differs from DeeSse in a few important ways:
+GSTools differs from DeeSse in a few important ways:
 
-* GSTools currently has one global Direct Sampling threshold, while the paper
-  used facies threshold 0.05 and trend threshold 0.25.
+* GSTools uses one global Direct Sampling threshold, while the paper used
+  facies threshold 0.05 and trend threshold 0.25.
 * The paper used two rotation maps as angular bounds. GSTools accepts one
   rotation map, so this script uses their cellwise mean by default.
-* GSTools Direct Sampling currently simulates rectangular structured grids and
-  has no inactive-cell mask. The ``small`` mode therefore selects fully active
-  rectangular subdomains. The ``full`` mode preserves and reports the paper
-  mask in outputs, but true active-mask handling would need engine support for
-  exact full-domain fidelity.
+* GSTools Direct Sampling simulates every cell of a rectangular structured
+  grid; there is no inactive-cell mask. The ``small`` mode therefore selects
+  fully active rectangular subdomains. The ``full`` mode simulates the whole
+  rectangular grid and applies the paper mask to its outputs.
 
 Reproducibility notes
 ~~~~~~~~~~~~~~~~~~~~~
@@ -1952,9 +1951,9 @@ def run_audit(args) -> None:
         "alignment": alignment,
         "selected_small_domain": domain_info,
         "gstools_deesse_gaps": [
-            "GSTools currently has one global threshold; paper used facies=0.05 and trend=0.25.",
+            "GSTools uses one global threshold; paper used facies=0.05 and trend=0.25.",
             "GSTools uses one rotation map; paper used two maps as angular bounds.",
-            "GSTools currently has no inactive-cell mask in Direct Sampling.",
+            "GSTools Direct Sampling has no inactive-cell mask.",
         ],
     }
     print(json.dumps(report, indent=2, sort_keys=True))

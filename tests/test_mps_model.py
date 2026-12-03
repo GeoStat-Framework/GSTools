@@ -136,6 +136,26 @@ class TestMPSModelNonstationarySpec(unittest.TestCase):
         self.assertNotIn("rotation", repr(m2))
 
 
+class TestModelInputIsolation(unittest.TestCase):
+    def _ti(self):
+        return TrainingImage(np.indices((10, 10)).sum(axis=0) % 3.0)
+
+    def test_rotation_and_scale_are_private_read_only_copies(self):
+        rot, sc = np.zeros((4, 4)), np.ones((4, 4))
+        model = MPSModel(self._ti(), rotation=rot, scale=sc)
+        rot[0, 0], sc[0, 0] = 1.0, 5.0
+        self.assertEqual(model.rotation[0, 0], 0.0)
+        self.assertEqual(model.scale[0, 0], 1.0)
+        model.rotation, model.scale = rot, sc
+        rot[1, 1] = 2.0
+        self.assertEqual(model.rotation[1, 1], 0.0)
+        self.assertFalse(model.rotation.flags.writeable)
+
+    def test_scan_path_must_be_a_str(self):
+        with self.assertRaises(ValueError):
+            MPSModel(self._ti(), scan_path=np.array(["random"]))
+
+
 class TestThresholdValidation(unittest.TestCase):
     """threshold=None is the DSBC spelling; any other value must be > 0."""
 

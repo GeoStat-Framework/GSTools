@@ -43,9 +43,9 @@ class TestRNG(unittest.TestCase):
         rng.seed = self.seed  # the setter keeps the mode
         np.testing.assert_array_equal(first, rng.random.uniform(size=3))
         self.assertIn("seed_sequence=True", repr(rng))
-        # default stays the legacy 16-bit stream
-        legacy = RNG(self.seed).random.normal(size=2)
-        self.assertAlmostEqual(legacy[0], -1.93013270)
+        # the default uses 16-bit integer seeds
+        default = RNG(self.seed).random.normal(size=2)
+        self.assertAlmostEqual(default[0], -1.93013270)
 
     def test_sample_sphere_1d(self):
         dim = 1

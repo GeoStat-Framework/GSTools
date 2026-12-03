@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from gstools.mps._validation import read_only_copy
 from gstools.mps.post_processing import PostProcessing
 from gstools.mps.training_image import TrainingImage, _check_category_codes
 from gstools.mps.zone import Zone
@@ -16,7 +17,7 @@ _VALID_SCAN_PATH = ("sequential", "random")
 
 def _validate_scan_path(value):
     """Validate scan_path; return normalized value or raise ValueError."""
-    if value not in _VALID_SCAN_PATH:
+    if not isinstance(value, str) or value not in _VALID_SCAN_PATH:
         raise ValueError(
             f"MPSModel: scan_path must be one of {_VALID_SCAN_PATH!r}, "
             f"got {value!r}"
@@ -72,7 +73,7 @@ def _validate_post_processing(value):
 
 
 def _validate_rotation(rotation, ndim):
-    """Grid-free rotation validation; returns the spec unchanged."""
+    """Grid-free rotation validation; returns a private read-only copy (callables unchanged)."""
     if rotation is None:
         return None
     if ndim == 1:
@@ -85,7 +86,7 @@ def _validate_rotation(rotation, ndim):
     arr = np.asarray(rotation, dtype=np.float64)
     if not np.all(np.isfinite(arr)):
         raise ValueError("MPSModel: rotation angles must be finite.")
-    return arr
+    return read_only_copy(arr)
 
 
 def _validate_scale(scale):
@@ -97,7 +98,7 @@ def _validate_scale(scale):
         raise ValueError(
             "MPSModel: scale must be finite and positive everywhere."
         )
-    return arr
+    return read_only_copy(arr)
 
 
 def _validate_zones(zones, primary_ti):

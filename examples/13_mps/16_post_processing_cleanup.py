@@ -7,7 +7,7 @@ local artefacts: early nodes use a less-informed event than later nodes.
 
 **Post-processing** (Meerschman et al., 2013, Sect. 4) addresses this. After the
 main path completes, each cleanup pass re-opens every simulated node against a
-*fully informed* neighbourhood -- it now sees the values on *all* sides, not
+*fully informed* neighbourhood -- it sees the values on *all* sides, not
 only the ones drawn before it -- and re-draws it from the training image. Hard
 conditioning components are never changed in the raw DS field. Cleanup can
 change distributions and connectivity; it does not guarantee improvement of

@@ -182,6 +182,14 @@ class TestVariable(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     var.replace(**overrides)
 
+    def test_invalid_weight_error_names_the_variable(self):
+        with self.assertRaisesRegex(ValueError, "Variable 'v': weight"):
+            Variable("v", np.zeros((4, 4)), weight=-1.0)
+
+    def test_python_int_list_data_checked_exactly(self):
+        with self.assertRaisesRegex(ValueError, "not exactly"):
+            Variable("v", [2**63 + 1, 1])
+
     def test_distance_power_and_cond_weight_on_variable(self):
         v = Variable(
             "x", np.zeros((4, 4)), distance_power=0.5, cond_weight=2.0

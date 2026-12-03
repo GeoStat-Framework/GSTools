@@ -34,16 +34,15 @@ byte-identical reproducibility checks, keep ``--num-threads 1`` and add
 
 .. note::
 
-    Current GSTools differs from the paper's DeeSse setup in two relevant
-    places: GSTools currently has one global threshold instead of separate
-    facies/trend thresholds, and the Direct Sampling engine has no true
-    inactive-cell mask. The small mode therefore selects a fully active real
-    subdomain from the Roussillon transformed grid.
+    GSTools differs from the paper's DeeSse setup in two places: it uses one
+    global threshold instead of separate facies/trend thresholds, and it
+    simulates every cell of the grid (there is no inactive-cell mask). The
+    small mode therefore selects a fully active real subdomain from the
+    Roussillon transformed grid.
 """
 
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 example_dir = (
     Path(__file__).resolve().parent if "__file__" in globals() else Path(".")

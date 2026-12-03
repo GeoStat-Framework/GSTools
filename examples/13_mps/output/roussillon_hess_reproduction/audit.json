@@ -47,9 +47,9 @@
     "z_origin": -201.0
   },
   "gstools_deesse_gaps": [
-    "GSTools currently has one global threshold; paper used facies=0.05 and trend=0.25.",
+    "GSTools uses one global threshold; paper used facies=0.05 and trend=0.25.",
     "GSTools uses one rotation map; paper used two maps as angular bounds.",
-    "GSTools currently has no inactive-cell mask in Direct Sampling."
+    "GSTools Direct Sampling has no inactive-cell mask."
   ],
   "selected_small_domain": {
     "active": 32768,

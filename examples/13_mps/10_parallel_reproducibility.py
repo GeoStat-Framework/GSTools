@@ -17,7 +17,7 @@ page demonstrates this on the bundled Strebelle channel TI with a bit-for-bit
 equality check across 1, 2, and 4 threads.
 
 Thread resolution uses the call-time ``num_threads`` (used here), then
-``gs.config.NUM_THREADS``. The current unset/falsy fallback is one thread.
+``gs.config.NUM_THREADS``; if neither is set, one thread is used.
 
 .. note::
 

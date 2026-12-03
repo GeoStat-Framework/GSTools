@@ -241,6 +241,9 @@ class Variable:
                 f"Variable: name must be a valid Python identifier, got {name!r}."
             )
         self._name = name
+        check_float64_integers(
+            data, bool(categorical), f"Variable {name!r}: data"
+        )
         self._data = np.array(data, copy=True)
         if (
             np.issubdtype(self._data.dtype, np.floating)
@@ -251,9 +254,6 @@ class Variable:
                 "undefined cells."
             )
         self._categorical = bool(categorical)
-        check_float64_integers(
-            self._data, self._categorical, f"Variable {name!r}: data"
-        )
         self._has_nan = _any_float_nan(self._data)
         if self._has_nan:
             warnings.warn(
@@ -298,7 +298,8 @@ class Variable:
             weight = None if weight is None else float(weight)
             if weight is not None and not 0 <= weight < np.inf:
                 raise ValueError(
-                    f"Variable: weight must be finite and >= 0, got {weight!r}."
+                    f"Variable {name!r}: weight must be finite and >= 0, "
+                    f"got {weight!r}."
                 )
             self._weight = weight
         if "max_radius" in fields:
