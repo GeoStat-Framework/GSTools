@@ -3,7 +3,7 @@ Continuous conditioning with a bundled texture
 ----------------------------------------------
 
 This compact workflow combines hard conditioning with a continuous texture. It
-uses the ``stone`` continuous training image from GAIA-UNIL, samples random
+uses the ``tiContinuous.txt`` training image from geone, samples random
 hard data from that texture, and compares the conditional simulation with the
 TI through both maps and histograms. The example follows the continuous
 conditioning workflow in `Mariethoz et al. (2010)
@@ -17,12 +17,11 @@ neighborhood in the regeneration settings.
 
 .. note::
 
-    This example loads the bundled derived texture
-    ``input/gaia_unil_stone_texture.npz``. It was prepared from
-    ``stone.tiff`` in the GAIA-UNIL training-image collection. **This data
-    file is licensed under GPL-3.0**; the licence text is in
-    ``input/GAIA-UNIL-GPL-3.0.txt`` and the full source and redistribution
-    notices are in ``input/LICENSE.txt``.
+    The bundled texture ``input/geone_continuous_texture.npz`` was prepared
+    from `tiContinuous.txt in the geone notebook data
+    <https://github.com/randlab/geone/blob/6bb21e0bb23d69ccab8465eb958413c6eb8653dd/docs/source/notebooks/data/tiContinuous.txt>`_.
+    The geone license and source preparation are documented in
+    ``input/LICENSE.txt``.
 """
 
 from pathlib import Path
@@ -35,7 +34,7 @@ import gstools as gs
 example_dir = (
     Path(__file__).resolve().parent if "__file__" in globals() else Path(".")
 )
-data_path = example_dir / "input" / "gaia_unil_stone_texture.npz"
+data_path = example_dir / "input" / "geone_continuous_texture.npz"
 output_dir = example_dir / "output"
 output_path = output_dir / "continuous_stone_conditioning.png"
 

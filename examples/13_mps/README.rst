@@ -87,12 +87,12 @@ counts within a fixed build and dependency environment, and how the ``seed`` /
 conditioning and shows why comparing local variation can be useful when hard
 data have a different absolute level than the TI. **Continuous conditioning
 with a bundled texture** uses the
-GAIA-UNIL ``stone`` training image and compares the simulated and training-image
+geone ``tiContinuous.txt`` training image and compares the simulated and training-image
 histograms. This follows a published workflow. Its saved
 figure is displayed by default.
 
 Finally, the 3D examples change the dimensionality rather than the variable
-type. **Large 3D multi-facies channel simulation** uses a five-facies GAIA-UNIL
+type. **Large 3D multi-facies channel simulation** uses a five-facies MPSlib
 Fluvsim crop with sparse conditioning points and paper-style validation plots
 for facies proportions and two-point correlation, and **HESS Roussillon aquifer
 reproduction** closes the gallery with an end-to-end real-world reproduction

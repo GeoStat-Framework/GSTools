@@ -58,14 +58,15 @@ Input provenance and third-party license information is documented in
 * ``variation_distance_conditioning.png`` and
   ``multivariate_context_channels.png`` are generated from synthetic GSTools
   documentation input.
-* ``continuous_stone_conditioning.png`` is derived from the bundled GAIA-UNIL
-  stone texture (GPL-3.0).
+* ``continuous_stone_conditioning.png`` is derived from the bundled geone
+  ``tiContinuous.txt`` texture (geone license, see ../input/GEONE-LICENSE.txt).
 * ``three_dimensional_fluvsim_multifacies_*.png`` are derived from the bundled
-  GAIA-UNIL Fluvsim five-facies 3D input (GPL-3.0).
+  MPSlib Fluvsim five-facies 3D crop (LGPL-3.0, see
+  ../input/MPSLIB-LGPL-3.0.txt).
 * ``herten_nonstationary.*`` are derived from the bundled Herten section
   (CC BY 3.0).
 * ``roussillon_hess_*`` are derived from the open dataset of Dall'Alba et al.
-  (2020), Zenodo, https://doi.org/10.5281/zenodo.4110278.
+  (2020), Zenodo, https://doi.org/10.5281/zenodo.4110278 (CC BY 4.0).
 
 Provenance of variation_distance_conditioning.png
 -------------------------------------------------

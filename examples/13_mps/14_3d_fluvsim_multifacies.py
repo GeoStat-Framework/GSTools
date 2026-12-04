@@ -3,7 +3,7 @@ Large 3D multi-facies channel simulation
 ----------------------------------------
 
 This example uses a five-facies 3D channel training image prepared from the
-GAIA-UNIL ``ti_fluvsim_big_channels3D`` volume. The full source volume is much
+MPSlib ``ti_fluvsim_250_250_100.dat`` volume. The full source volume is much
 larger than the simulation grid, so the bundled input is a channel-rich crop
 that keeps all five facies while remaining compact enough for the documentation
 repository.
@@ -32,13 +32,11 @@ settings are retained to preserve the five-facies structure.
 .. note::
 
     **Data source / license.** The bundled training image is stored in
-    ``input/gaia_unil_fluvsim_5facies_crop.npz`` and was prepared from
-    ``MPS_book_data/Part2/ti_fluvsim_big_channels3D.zip`` in the
-    `GAIA-UNIL trainingimages repository
-    <https://github.com/GAIA-UNIL/trainingimages>`_. **This data file is
-    licensed under GPL-3.0**; the licence text is in
-    ``input/GAIA-UNIL-GPL-3.0.txt`` and the full redistribution notices are in
-    ``input/LICENSE.txt``.
+    ``input/mpslib_fluvsim_5facies_crop.npz`` and was prepared from
+    `ti_fluvsim_250_250_100.dat in MPSlib
+    <https://github.com/AUProbGeo/mpslib/blob/a47718fc0e2c7c6f3411de429e51f1267b5d7f7c/data/ti/ti_fluvsim_250_250_100.dat>`_.
+    The MPSlib repository uses LGPL-3.0. See ``input/LICENSE.txt`` for the
+    source revision, crop, and license notice.
 """
 
 import os
@@ -54,7 +52,7 @@ import gstools as gs
 example_dir = (
     Path(__file__).resolve().parent if "__file__" in globals() else Path(".")
 )
-data_path = example_dir / "input" / "gaia_unil_fluvsim_5facies_crop.npz"
+data_path = example_dir / "input" / "mpslib_fluvsim_5facies_crop.npz"
 output_dir = example_dir / "output"
 output_paths = {
     "3d": output_dir / "three_dimensional_fluvsim_multifacies_3d.png",
@@ -283,7 +281,7 @@ def build_pyvista_facies_mesh(volume):
 ###############################################################################
 # **Load the five-facies 3D channel training image.**
 #
-# The bundled array is a crop from the larger GAIA-UNIL Fluvsim SGEMS volume.
+# The bundled array is a crop from the larger MPSlib Fluvsim volume.
 # The crop origin and source shape are stored inside the NPZ for provenance.
 if not data_path.exists():
     raise FileNotFoundError(
