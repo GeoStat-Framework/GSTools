@@ -126,8 +126,7 @@ class PostProcessing:
     Parameters
     ----------
     passes : :class:`int`
-        Number of passes, at least 1 (an integral value; a bool counts as an
-        int). Each pass re-visits essentially the whole grid and runs over the
+        Number of passes, an integer of at least 1. Each pass re-visits essentially the whole grid and runs over the
         same dependency graph as the main pass, so it honours ``num_threads``
         and gives the same result for any thread count.
     factor : :class:`float`, optional

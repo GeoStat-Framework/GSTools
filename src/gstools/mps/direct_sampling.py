@@ -281,11 +281,10 @@ class DirectSampling(Field):
         self._mps_model = model
         self._cond_pos = None
         self._cond_val = None
-        self._stored_vars = {}  # stored field name -> variable name
+        self._categorical_fields = set()  # stored categorical fields
         self.rng = RNG(
             None if _unset(seed) else _exact_seed(seed), seed_sequence=True
         )
-        self._checked_names = None
         self._check_ti_names()
         for kind in ("mean", "normalizer", "trend"):
             self._check_processing_names(getattr(self, kind))
@@ -541,9 +540,15 @@ class DirectSampling(Field):
             out.append(
                 self.post_field(field, name=name, process=process, save=save)
             )
-            if save:
-                self._stored_vars[name] = v.name
+            if save and v.categorical:
+                self._categorical_fields.add(name)
         return out[0] if len(out) == 1 else tuple(out)
+
+    def post_field(self, field, name="field", process=True, save=True):
+        """Same as :meth:`Field.post_field`; a newly stored field is not categorical."""
+        if save:
+            self._categorical_fields.discard(str(name))
+        return super().post_field(field, name, process, save)
 
     def _conditions_to_grid(self, axes):
         """Snap conditioning points to nearest grid nodes (Mariethoz2010 §3 ¶12).
@@ -728,18 +733,15 @@ class DirectSampling(Field):
         return int(np.count_nonzero((vals < pool.min()) | (vals > pool.max())))
 
     def _check_ti_names(self):
-        """Reject variable names that collide with an attribute (once per distinct name set)."""
-        names = tuple(v.name for v in self._ti.variables)
-        if names == self._checked_names:
-            return
+        """Reject variable names that collide with an attribute other than a stored field."""
+        names = [v.name for v in self._ti.variables]
         if len(names) > 1:
             for name in names:
-                if name in dir(self):
+                if name not in self.field_names and name in dir(self):
                     raise ValueError(
                         f"DirectSampling: variable name {name!r} collides "
                         "with an existing attribute."
                     )
-        self._checked_names = names
 
     def _check_conditioning_names(self):
         """Raise if stored conditioning names a variable the TI does not have."""
@@ -812,10 +814,9 @@ class DirectSampling(Field):
                 "per-variable mean/normalizer/trend dicts; process the field "
                 "yourself or use process=False."
             )
-        var = self._stored_vars.get(field)
-        if var in {v.name for v in self._ti.variables if v.categorical}:
+        if field in self._categorical_fields and field in self.field_names:
             warnings.warn(
-                f"DirectSampling.transform: variable {var!r} is categorical; "
+                f"DirectSampling.transform: field {field!r} is categorical; "
                 "the result leaves the training-image code set.",
                 UserWarning,
                 stacklevel=2,

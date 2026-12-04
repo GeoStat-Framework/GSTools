@@ -1262,6 +1262,39 @@ class TestTransformContract(unittest.TestCase):
         with self.assertWarnsRegex(UserWarning, "categorical"):
             ds.transform("normal_to_lognormal", "field")
 
+    def test_categorical_flag_is_that_of_the_stored_field(self):
+        ds = self._ds(categorical=True)
+        pos = [np.arange(6.0)] * 2
+        ds(pos, seed=1)
+        ds.mps_model.ti = TrainingImage(np.ones((6, 6)), categorical=False)
+        with self.assertWarnsRegex(UserWarning, "categorical"):
+            ds.transform("normal_to_lognormal", "field", store=False)
+        ds(pos, seed=1)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ds.transform("normal_to_lognormal", "field", store=False)
+
+    def test_no_categorical_warning_after_fields_are_deleted(self):
+        ds = self._ds(categorical=True)
+        ds([np.arange(6.0)] * 2, seed=1)
+        ds.delete_fields()
+        ds.post_field(np.ones((6, 6)), name="field", process=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ds.transform("normal_to_lognormal", "field", store=False)
+
+    def test_stored_variable_names_do_not_collide_after_ti_change(self):
+        rng = np.random.default_rng(0)
+        a, b = (
+            Variable(n, rng.random((6, 6)), categorical=False) for n in "ab"
+        )
+        model = MPSModel(TrainingImage([a, b]))
+        ds = DirectSampling(model, seed=1)
+        pos = [np.arange(4.0)] * 2
+        ds(pos)
+        model.ti = TrainingImage([b, a])
+        self.assertEqual(len(ds(pos)), 2)
+
     def test_bool_seeds_rejected(self):
         with self.assertRaises(TypeError):
             self._ds_with_seed(True)
