@@ -23,6 +23,21 @@ All notable changes to **GSTools** will be documented in this file.
   - benchmark results posted as PR comments with Mann-Whitney U statistical test
   - cumulative benchmark history published to GitHub Pages for
     benchmark-relevant changes on main
+- add local kriging and kriging of multiple fields at once [#421](https://github.com/GeoStat-Framework/GSTools/pull/421)
+  - new keyword `local_radius` for `Krige`, `Simple`, `Ordinary`, `Universal`, `ExtDrift` and `Detrended`:
+    only the conditioning points within this radius (isotropic distance of the model) are used for each target point
+  - computed by the Rust backend (GSTools-Core 1.4), which supports the `Gaussian`, `Exponential`, `Matern` and `Spherical` models
+  - `cond_val` can be 2D with shape `(field_no, cond_no)` to krige multiple fields with the same conditioning positions at once;
+    nan marks a missing value in one field only, and the kriging weights are reused for all fields with the same neighbors
+  - new keywords for calling a local kriging instance: `min_neighbors` (fewer neighbors result in nan),
+    `num_threads` and `return_stats` (number of solved systems, reused weights and skipped values)
+  - all drift terms are dropped for target points with too few neighbors to estimate them
+  - `return_var=False` skips the calculation of the kriging variance
+  - `get_mean`, `only_mean` and `chunk_size` are not available in local mode
+  - subclasses of `Krige` have to opt in to local kriging with `_supports_local = True`, so `CollocatedCokriging` stays global
+  - `CondSRF` raises an error for kriging instances with multiple fields
+  - `Field.post_field` got a `stacked` argument to post-process multiple fields at once
+  - new example `12_local_extdrift_multi_kriging.py` in the kriging tutorial
 
 ## [1.7.0] - Morphic Mint - 2025-04
 

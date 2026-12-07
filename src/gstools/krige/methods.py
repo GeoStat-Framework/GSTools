@@ -31,7 +31,8 @@ class Simple(Krige):
     cond_pos : :class:`list`
         tuple, containing the given condition positions (x, [y, z])
     cond_val : :class:`numpy.ndarray`
-        the values of the conditions (nan values will be ignored)
+        the values of the conditions (nan values will be ignored).
+        Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
     mean : :class:`float`, optional
         mean value used to shift normalized conditioning data.
         Could also be a callable. The default is None.
@@ -85,7 +86,13 @@ class Simple(Krige):
         This assumes the sill to be the data variance and with
         standard bins provided by the :any:`standard_bins` routine.
         Default: False
+    local_radius : :class:`float` or :any:`None`, optional
+        Search radius for local kriging, in the isotropic distance of the
+        model. If None, all conditioning points are used (global kriging).
+        See :any:`Krige` for details. Default: None
     """
+
+    _supports_local = True
 
     def __init__(
         self,
@@ -101,6 +108,8 @@ class Simple(Krige):
         pseudo_inv_type="pinv",
         fit_normalizer=False,
         fit_variogram=False,
+        *,
+        local_radius=None,
     ):
         super().__init__(
             model,
@@ -116,6 +125,7 @@ class Simple(Krige):
             pseudo_inv_type=pseudo_inv_type,
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
+            local_radius=local_radius,
         )
 
 
@@ -132,7 +142,8 @@ class Ordinary(Krige):
     cond_pos : :class:`list`
         tuple, containing the given condition positions (x, [y, z])
     cond_val : :class:`numpy.ndarray`
-        the values of the conditions (nan values will be ignored)
+        the values of the conditions (nan values will be ignored).
+        Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
     normalizer : :any:`None` or :any:`Normalizer`, optional
         Normalizer to be applied to the input data to gain normality.
         The default is None.
@@ -183,7 +194,13 @@ class Ordinary(Krige):
         This assumes the sill to be the data variance and with
         standard bins provided by the :any:`standard_bins` routine.
         Default: False
+    local_radius : :class:`float` or :any:`None`, optional
+        Search radius for local kriging, in the isotropic distance of the
+        model. If None, all conditioning points are used (global kriging).
+        See :any:`Krige` for details. Default: None
     """
+
+    _supports_local = True
 
     def __init__(
         self,
@@ -198,6 +215,8 @@ class Ordinary(Krige):
         pseudo_inv_type="pinv",
         fit_normalizer=False,
         fit_variogram=False,
+        *,
+        local_radius=None,
     ):
         super().__init__(
             model,
@@ -211,6 +230,7 @@ class Ordinary(Krige):
             pseudo_inv_type=pseudo_inv_type,
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
+            local_radius=local_radius,
         )
 
 
@@ -233,7 +253,8 @@ class Universal(Krige):
     cond_pos : :class:`list`
         tuple, containing the given condition positions (x, [y, z])
     cond_val : :class:`numpy.ndarray`
-        the values of the conditions (nan values will be ignored)
+        the values of the conditions (nan values will be ignored).
+        Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
     drift_functions : :class:`list` of :any:`callable`, :class:`str` or :class:`int`
         Either a list of callable functions, an integer representing
         the polynomial order of the drift or one of the following strings:
@@ -291,7 +312,13 @@ class Universal(Krige):
         This assumes the sill to be the data variance and with
         standard bins provided by the :any:`standard_bins` routine.
         Default: False
+    local_radius : :class:`float` or :any:`None`, optional
+        Search radius for local kriging, in the isotropic distance of the
+        model. If None, all conditioning points are used (global kriging).
+        See :any:`Krige` for details. Default: None
     """
+
+    _supports_local = True
 
     def __init__(
         self,
@@ -307,6 +334,8 @@ class Universal(Krige):
         pseudo_inv_type="pinv",
         fit_normalizer=False,
         fit_variogram=False,
+        *,
+        local_radius=None,
     ):
         super().__init__(
             model,
@@ -321,6 +350,7 @@ class Universal(Krige):
             pseudo_inv_type=pseudo_inv_type,
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
+            local_radius=local_radius,
         )
 
 
@@ -343,7 +373,8 @@ class ExtDrift(Krige):
     cond_pos : :class:`list`
         tuple, containing the given condition positions (x, [y, z])
     cond_val : :class:`numpy.ndarray`
-        the values of the conditions (nan values will be ignored)
+        the values of the conditions (nan values will be ignored).
+        Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
     ext_drift : :class:`numpy.ndarray`
         the external drift values at the given condition positions.
     normalizer : :any:`None` or :any:`Normalizer`, optional
@@ -396,7 +427,13 @@ class ExtDrift(Krige):
         This assumes the sill to be the data variance and with
         standard bins provided by the :any:`standard_bins` routine.
         Default: False
+    local_radius : :class:`float` or :any:`None`, optional
+        Search radius for local kriging, in the isotropic distance of the
+        model. If None, all conditioning points are used (global kriging).
+        See :any:`Krige` for details. Default: None
     """
+
+    _supports_local = True
 
     def __init__(
         self,
@@ -412,6 +449,8 @@ class ExtDrift(Krige):
         pseudo_inv_type="pinv",
         fit_normalizer=False,
         fit_variogram=False,
+        *,
+        local_radius=None,
     ):
         super().__init__(
             model,
@@ -426,6 +465,7 @@ class ExtDrift(Krige):
             pseudo_inv_type=pseudo_inv_type,
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
+            local_radius=local_radius,
         )
 
 
@@ -452,7 +492,8 @@ class Detrended(Krige):
     cond_pos : :class:`list`
         tuple, containing the given condition positions (x, [y, z])
     cond_val : :class:`numpy.ndarray`
-        the values of the conditions (nan values will be ignored)
+        the values of the conditions (nan values will be ignored).
+        Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
     trend_function : :any:`callable`
         The callable trend function. Should have the signature: f(x, [y, z])
     exact : :class:`bool`, optional
@@ -491,7 +532,13 @@ class Detrended(Krige):
         This assumes the sill to be the data variance and with
         standard bins provided by the :any:`standard_bins` routine.
         Default: False
+    local_radius : :class:`float` or :any:`None`, optional
+        Search radius for local kriging, in the isotropic distance of the
+        model. If None, all conditioning points are used (global kriging).
+        See :any:`Krige` for details. Default: None
     """
+
+    _supports_local = True
 
     def __init__(
         self,
@@ -504,6 +551,8 @@ class Detrended(Krige):
         pseudo_inv=True,
         pseudo_inv_type="pinv",
         fit_variogram=False,
+        *,
+        local_radius=None,
     ):
         super().__init__(
             model,
@@ -516,4 +565,5 @@ class Detrended(Krige):
             pseudo_inv=pseudo_inv,
             pseudo_inv_type=pseudo_inv_type,
             fit_variogram=fit_variogram,
+            local_radius=local_radius,
         )
