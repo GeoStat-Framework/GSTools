@@ -296,7 +296,9 @@ class Field:
             return (pos, self.field_shape) + info * info_ret
         return (self.model.isometrize(pos), self.field_shape) + info * info_ret
 
-    def post_field(self, field, name="field", process=True, save=True):
+    def post_field(
+        self, field, name="field", process=True, save=True, stacked=False
+    ):
         """
         Postprocessing field values.
 
@@ -313,6 +315,9 @@ class Field:
         save : :class:`bool`, optional
             Whether to store the field under the given name.
             The default is True.
+        stacked : :class:`bool`, optional
+            Whether multiple fields are given, stacked along the first axis.
+            The default is False.
 
         Returns
         -------
@@ -321,7 +326,10 @@ class Field:
         """
         if self.field_shape is None:
             raise ValueError("post_field: no 'field_shape' present.")
-        field = np.asarray(field, dtype=np.double).reshape(self.field_shape)
+        shape = tuple(self.field_shape)
+        if stacked:
+            shape = (len(field),) + shape
+        field = np.asarray(field, dtype=np.double).reshape(shape)
         if process:
             field = apply_mean_norm_trend(
                 pos=self.pos,
@@ -332,7 +340,7 @@ class Field:
                 normalizer=self.normalizer,
                 trend=self.trend,
                 check_shape=False,
-                stacked=False,
+                stacked=stacked,
             )
         if save:
             name = str(name)

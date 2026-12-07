@@ -18,6 +18,7 @@ from scipy.spatial.distance import cdist
 
 from gstools import config
 from gstools.field.base import Field
+from gstools.krige.local import _calc_field_krige_local
 from gstools.krige.tools import get_drift_functions, set_condition
 from gstools.tools.geometric import rotated_main_axes
 from gstools.tools.misc import eval_func
@@ -39,6 +40,10 @@ class Krige(Field):
     and detrended/regression-Kriging as well as
     Kriging the Mean [Wackernagel2003]_.
 
+    By default, all conditioning points are used for every target point
+    (global kriging). If a ``local_radius`` is given, only the conditioning
+    points within this radius are used (local kriging, see Notes).
+
     Parameters
     ----------
     model : :any:`CovModel`
@@ -46,7 +51,9 @@ class Krige(Field):
     cond_pos : :class:`list`
         tuple, containing the given condition positions (x, [y, z])
     cond_val : :class:`numpy.ndarray`
-        the values of the conditions (nan values will be ignored)
+        the values of the conditions (nan values will be ignored).
+        For local kriging, this can also be 2D with shape
+        ``(field_no, cond_no)`` to krige multiple fields at once (see Notes).
     drift_functions : :class:`list` of :any:`callable`, :class:`str` or :class:`int`
         Either a list of callable functions, an integer representing
         the polynomial order of the drift or one of the following strings:
@@ -90,6 +97,7 @@ class Krige(Field):
         Whether the kriging system is solved with the pseudo inverted
         kriging matrix. If `True`, this leads to more numerical stability
         and redundant points are averaged. But it can take more time.
+        Not used for local kriging.
         Default: True
     pseudo_inv_type : :class:`str` or :any:`callable`, optional
         Here you can select the algorithm to compute the pseudo-inverse matrix:
@@ -99,6 +107,7 @@ class Krige(Field):
 
         If you want to use another routine to invert the kriging matrix,
         you can pass a callable which takes a matrix and returns the inverse.
+        Not used for local kriging.
         Default: `"pinv"`
     fit_normalizer : :class:`bool`, optional
         Whether to fit the data-normalizer to the given conditioning data.
@@ -113,11 +122,42 @@ class Krige(Field):
         This assumes the sill to be the data variance and with
         standard bins provided by the :any:`standard_bins` routine.
         Default: False
+    local_radius : :class:`float` or :any:`None`, optional
+        Search radius for local kriging, in the isotropic distance of the
+        model: only conditioning points within this distance are used for a
+        target point. If None, all points are used (global kriging).
+        Default: None
 
     Notes
     -----
     If you have changed any properties in the class, you can update the kriging
     setup by calling :any:`Krige.set_condition` without any arguments.
+
+    **Local kriging** (``local_radius`` is given) solves a small kriging system
+    for every target point instead of one system with all conditioning points:
+
+    * Target points without neighbors (or with fewer than ``min_neighbors``)
+      get nan. Their number is given in the statistics of the call
+      (``return_stats=True``, ``"n_skipped"``).
+    * All drift terms are dropped for target points with too few neighbors
+      to estimate them, which then results in ordinary kriging
+      (or simple kriging, if not ``unbiased``)::
+
+          n_neighbors <= unbiased + drift_no   ->   no drift terms
+
+    * Multiple fields can be kriged at once with 2D ``cond_val`` of shape
+      ``(field_no, cond_no)``, where nan marks a missing value in that field
+      only. The results then have the shape ``(field_no, *field_shape)``.
+      Kriging weights are reused for all fields with the same neighbors.
+      Fitting a normalizer or variogram is not possible in this case.
+    * :any:`Krige.get_mean`, ``only_mean`` and ``chunk_size`` are not
+      available.
+
+    Local kriging skips the global kriging routines (kriging matrix and
+    vectors, summation). Subclasses of :any:`Krige` could depend on them, so
+    they have to opt in to local kriging by setting ``_supports_local = True``
+    in their class body. This flag is not inherited: every subclass has to
+    set it itself, otherwise only global kriging is available.
 
     References
     ----------
@@ -131,6 +171,18 @@ class Krige(Field):
 
     default_field_names = ["field", "krige_var", "mean_field"]
     """:class:`list`: Default field names."""
+
+    # Local kriging skips the global kriging routines (matrix, vectors,
+    # summation). Subclasses could depend on them, so a subclass has to opt
+    # in to local kriging by setting `_supports_local = True` in its class
+    # body. The flag is NOT inherited (see __init_subclass__).
+    _supports_local = True
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # opt-in per class: only an explicit setting in the class body counts
+        # cls.__dict__ are only the attributes defined in the class body, not inherited ones
+        cls._supports_local = cls.__dict__.get("_supports_local", False)
 
     def __init__(
         self,
@@ -149,6 +201,8 @@ class Krige(Field):
         pseudo_inv_type="pinv",
         fit_normalizer=False,
         fit_variogram=False,
+        *,
+        local_radius=None,
     ):
         super().__init__(model, mean=mean, normalizer=normalizer, trend=trend)
         self._unbiased = bool(unbiased)
@@ -162,9 +216,12 @@ class Krige(Field):
         self._cond_err = None
         self._krige_mat = None
         self._krige_pos = None
+        self._cond_drift = None
+        self._local_radius = None
         self._cond_trend = None
         self._cond_ext_drift = np.array([])
         self._drift_functions = None
+        self.local_radius = local_radius
         self.set_drift_functions(drift_functions)
         self.set_condition(
             cond_pos,
@@ -185,12 +242,19 @@ class Krige(Field):
         return_var=True,
         post_process=True,
         store=True,
+        *,
+        min_neighbors=1,
+        num_threads=None,
+        return_stats=False,
     ):
         """
         Generate the kriging field.
 
         The field is saved as `self.field` and is also returned.
         The error variance is saved as `self.krige_var` and is also returned.
+
+        For multiple fields (2D conditioning values in local kriging), the
+        results have the shape ``(field_no, *field_shape)``.
 
         Parameters
         ----------
@@ -203,10 +267,11 @@ class Krige(Field):
             the external drift values at the given positions (only for EDK)
         chunk_size : :class:`int`, optional
             Chunk size to cut down the size of the kriging system to prevent
-            memory errors.
+            memory errors. Only for global kriging.
             Default: None
         only_mean : :class:`bool`, optional
             Whether to only calculate the mean of the kriging field.
+            Only for global kriging.
             Default: `False`
         return_var : :class:`bool`, optional
             Whether to return the variance along with the field.
@@ -219,6 +284,16 @@ class Krige(Field):
             or with specified names.
             The default is :any:`True` for default names
             ["field", "krige_var"] or "mean_field" if `only_mean=True`.
+        min_neighbors : :class:`int`, optional
+            Target points with fewer neighbors are set to nan.
+            Only for local kriging.
+            Default: 1
+        num_threads : :class:`int` or :any:`None`, optional
+            Number of threads used. Only for local kriging.
+            Default: :any:`None` (use ``gstools.config.NUM_THREADS``)
+        return_stats : :class:`bool`, optional
+            Whether to return statistics of the call. Only for local kriging.
+            Default: `False`
 
         Returns
         -------
@@ -227,7 +302,17 @@ class Krige(Field):
         krige_var : :class:`numpy.ndarray`, optional
             the kriging error variance
             (if return_var is True and only_mean is False)
+        stats : :class:`dict`, optional
+            Statistics of the local kriging (if return_stats is True):
+            number of solved systems (``n_solves``), reused weights
+            (``n_hits_last``, ``n_hits_hash``), values without enough
+            neighbors (``n_skipped``), values without drift terms
+            (``n_without_drift``) and the most neighbor patterns of one
+            target point (``max_masks_per_target``).
         """
+        self._check_call_args(
+            chunk_size, only_mean, min_neighbors, num_threads, return_stats
+        )
         return_var &= not only_mean  # don't return variance when calc. mean
         fld_cnt = 2 if return_var else 1
         default = self.default_field_names[2] if only_mean else None
@@ -238,8 +323,13 @@ class Krige(Field):
 
         field = np.empty(pnt_cnt, dtype=np.double)
         krige_var = np.empty(pnt_cnt, dtype=np.double) if return_var else None
+        # local kriging
+        if self.is_local:
+            field, krige_var, stats = self._krige_local(
+                iso_pos, ext_drift, return_var, min_neighbors, num_threads
+            )
         # set constant mean if present and wanted
-        if only_mean and self.drift_no == 0:
+        elif only_mean and self.drift_no == 0:
             field[...] = self.get_mean(post_process=False)
         # execute the kriging routine
         else:
@@ -261,17 +351,84 @@ class Krige(Field):
                 )
                 # generate the raw kriging field and error variance
                 self._summate(field, krige_var, c_slice, k_vec, return_var)
-        # reshape field if we got a structured mesh
-        field = np.reshape(field, shape)
-        # save field to class
-        field = self.post_field(field, name[0], post_process, save[0])
+        # reshape field if we got a structured mesh and save it to class
+        stacked = self.is_multi
+        field = self.post_field(field, name[0], post_process, save[0], stacked)
+        result = (field,)
         if return_var:  # care about the estimated error variance
-            krige_var = np.reshape(
-                np.maximum(self.model.sill - krige_var, 0), shape
+            krige_var = np.maximum(self.model.sill - krige_var, 0)
+            krige_var = self.post_field(
+                krige_var, name[1], False, save[1], stacked
             )
-            krige_var = self.post_field(krige_var, name[1], False, save[1])
-            return field, krige_var
-        return field
+            result += (krige_var,)
+        if return_stats:
+            result += (stats,)
+        return result[0] if len(result) == 1 else result
+
+    def _check_call_args(
+        self, chunk_size, only_mean, min_neighbors, num_threads, return_stats
+    ):
+        """Check for arguments that are not available in the current mode."""
+        if self.is_local:
+            if chunk_size is not None:
+                raise ValueError(
+                    "Krige: chunk_size is only available for global kriging."
+                )
+            if only_mean:
+                raise NotImplementedError(
+                    "Krige: only_mean is not implemented for local kriging."
+                )
+        elif min_neighbors != 1 or num_threads is not None or return_stats:
+            raise ValueError(
+                "Krige: min_neighbors, num_threads and return_stats are only "
+                "available for local kriging. Please set a local_radius."
+            )
+
+    def _krige_local(
+        self, iso_pos, ext_drift, return_var, min_neighbors, num_threads
+    ):
+        """
+        Calculate the raw local kriging field and error variance.
+
+        Returns
+        -------
+        field, krige_var : :class:`numpy.ndarray`
+            Shape ``(pnt_cnt,)`` or ``(field_no, pnt_cnt)``. As in ``_summate``,
+            the variance still has to be subtracted from the sill.
+            ``krige_var`` is None if not ``return_var`` (not even computed).
+        stats : :class:`dict`
+            Statistics of the call.
+        """
+        pnt_cnt = len(iso_pos[0])
+        ext_drift = self._pre_ext_drift(pnt_cnt, ext_drift)
+        # drift functions need the anisotropic and rotated positions
+        pos = self.model.anisometrize(iso_pos) if self.int_drift_no else None
+        # the backend expects one column per field
+        cond_val = np.atleast_2d(self._prep_cond_val)
+        field, error, stats = _calc_field_krige_local(
+            cond_pos=self._krige_pos,
+            cond_val=np.ascontiguousarray(cond_val.T),
+            target_pos=iso_pos,
+            model=self.model,
+            cond_err=np.array(
+                np.broadcast_to(self.cond_err, self.cond_no), dtype=np.double
+            ),
+            drift_cond=self._cond_drift,
+            drift_target=self._get_drift(pos, ext_drift, pnt_cnt),
+            unbiased=self.unbiased,
+            exact=self.exact,
+            local_radius=self.local_radius,
+            min_neighbors=min_neighbors,
+            return_var=return_var,
+            num_threads=(
+                config.NUM_THREADS if num_threads is None else num_threads
+            ),
+        )
+        # one row per field, a single field is 1D
+        field = field.T if self.is_multi else field[:, 0]
+        if error is not None:
+            error = error.T if self.is_multi else error[:, 0]
+        return field, error, stats
 
     def _summate(self, field, krige_var, c_slice, k_vec, return_var):
         if return_var:  # estimate error variance
@@ -310,16 +467,13 @@ class Krige(Field):
         if self.unbiased:
             res[self.cond_no, : self.cond_no] = 1
             res[: self.cond_no, self.cond_no] = 1
-        # set functional drift terms
-        for i, f in enumerate(self.drift_functions):
-            drift_tmp = f(*self.cond_pos)
-            res[-self.drift_no + i, : self.cond_no] = drift_tmp
-            res[: self.cond_no, -self.drift_no + i] = drift_tmp
-        # set external drift terms
-        if self.ext_drift_no > 0:
-            ext_size = self.krige_size - self.ext_drift_no
-            res[ext_size:, : self.cond_no] = self.cond_ext_drift
-            res[: self.cond_no, ext_size:] = self.cond_ext_drift.T
+        # set drift terms
+        if self.drift_no > 0:
+            drift = self._get_drift(
+                self.cond_pos, self.cond_ext_drift, self.cond_no
+            )
+            res[-self.drift_no :, : self.cond_no] = drift
+            res[: self.cond_no, -self.drift_no :] = drift.T
         # set lower right part of the matrix to 0
         res[self.cond_no :, self.cond_no :] = 0
         return self._inv(res)
@@ -348,13 +502,38 @@ class Krige(Field):
         # drift function need the anisotropic and rotated positions
         if self.int_drift_no > 0:
             chunk_pos = self.model.anisometrize(pos)[:, slice(*chunk_slice)]
-        # apply functional drift
-        for i, f in enumerate(self.drift_functions):
-            res[-self.drift_no + i, :] = f(*chunk_pos)
-        # apply external drift
         if self.ext_drift_no > 0:
-            ext_size = self.krige_size - self.ext_drift_no
-            res[ext_size:, :] = ext_drift[:, slice(*chunk_slice)]
+            ext_drift = ext_drift[:, slice(*chunk_slice)]
+        # apply drift terms
+        if self.drift_no > 0:
+            res[-self.drift_no :, :] = self._get_drift(
+                chunk_pos, ext_drift, chunk_size
+            )
+        return res
+
+    def _get_drift(self, pos, ext_drift, pnt_cnt):
+        """
+        Evaluate all drift terms (functional ones first, then external ones).
+
+        Parameters
+        ----------
+        pos : :class:`numpy.ndarray` or :any:`None`
+            Anisotropic and rotated positions for the drift functions.
+        ext_drift : :class:`numpy.ndarray`
+            External drift values at the positions.
+        pnt_cnt : :class:`int`
+            Number of points.
+
+        Returns
+        -------
+        :class:`numpy.ndarray`
+            Drift terms with shape ``(drift_no, pnt_cnt)``.
+        """
+        res = np.empty((self.drift_no, pnt_cnt), dtype=np.double)
+        for i, f in enumerate(self.drift_functions):
+            res[i] = f(*pos)
+        if self.ext_drift_no > 0:
+            res[self.int_drift_no :] = ext_drift
         return res
 
     def _pre_ext_drift(self, pnt_cnt, ext_drift=None, set_cond=False):
@@ -433,12 +612,21 @@ class Krige(Field):
         mean : :class:`float` or :any:`None`
             Mean of the Kriging System.
 
+        Raises
+        ------
+        NotImplementedError
+            For local kriging.
+
         Notes
         -----
         Only not ``None`` if the Kriging System has a constant mean.
         This means, no drift is given and the given field-mean is constant.
         The result is neglecting a potential given trend.
         """
+        if self.is_local:
+            raise NotImplementedError(
+                "Krige: get_mean is not implemented for local kriging."
+            )
         # if there are drift-terms, no constant mean can be calculated -> None
         # if mean should not be post-processed, it exists when no drift given
         if not self.has_const_mean and (post_process or self.drift_no > 0):
@@ -476,6 +664,7 @@ class Krige(Field):
             the position tuple of the conditions (x, [y, z]). Default: current.
         cond_val : :class:`numpy.ndarray`, optional
             the values of the conditions (nan values will be ignored).
+            Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
             Default: current.
         ext_drift : :class:`numpy.ndarray` or :any:`None`, optional
             the external drift values at the given conditions (only for EDK)
@@ -518,8 +707,13 @@ class Krige(Field):
             raise ValueError("Krige.set_condition: missing cond_pos/cond_val.")
         # correctly format cond_pos and cond_val
         self._cond_pos, self._cond_val = set_condition(
-            cond_pos, cond_val, self.dim
+            cond_pos, cond_val, self.dim, stacked=self.is_local
         )
+        if self.is_multi and (fit_normalizer or fit_variogram):
+            raise NotImplementedError(
+                "Krige: fit_normalizer and fit_variogram are not "
+                "implemented for multiple fields (2D cond_val)."
+            )
         if fit_normalizer:  # fit normalizer to detrended data
             self.normalizer.fit(self.cond_val - self.cond_trend)
         if fit_variogram:  # fitting model to empirical variogram of data
@@ -550,10 +744,23 @@ class Krige(Field):
         self._cond_ext_drift = self._pre_ext_drift(
             self.cond_no, ext_drift, set_cond=True
         )
-        # upate the internal kriging settings
-        self._krige_pos = self.model.isometrize(self.cond_pos)
+        # upate the internal kriging settings for the current mode (local/global)
+        self._update_setup()
+
+    def _update_setup(self):
+        """Update the kriging setup for the current mode (local/global)."""
         # krige pos are the unrotated and isotropic condition positions
-        self._krige_mat = self._get_krige_mat()
+        self._krige_pos = self.model.isometrize(self.cond_pos)
+        self._krige_mat = self._cond_drift = None
+        if self.is_local:
+            # the systems are set up for each target point by the backend
+            if not np.all(np.isfinite(self._krige_pos)):
+                raise ValueError("Krige: cond_pos has non-finite values.")
+            self._cond_drift = self._get_drift(
+                self.cond_pos, self.cond_ext_drift, self.cond_no
+            )
+        else:
+            self._krige_mat = self._get_krige_mat()
 
     def set_drift_functions(self, drift_functions=None):
         """
@@ -593,14 +800,67 @@ class Krige(Field):
             self._drift_functions = drift_functions
 
     @property
-    def _krige_cond(self):
-        """:class:`numpy.ndarray`: The prepared kriging conditions."""
-        pad_size = self.drift_no + int(self.unbiased)
+    def _prep_cond_val(self):
+        """:class:`numpy.ndarray`: The prepared condition values."""
         # detrend data and normalize
         val = self.normalizer.normalize(self.cond_val - self.cond_trend)
         # set to zero mean
         val -= self.cond_mean
-        return np.pad(val, (0, pad_size), mode="constant", constant_values=0)
+        return val
+
+    @property
+    def _krige_cond(self):
+        """:class:`numpy.ndarray`: The prepared kriging conditions."""
+        pad_size = self.drift_no + int(self.unbiased)
+        return np.pad(
+            self._prep_cond_val,
+            (0, pad_size),
+            mode="constant",
+            constant_values=0,
+        )
+
+    @property
+    def local_radius(self):
+        """
+        :class:`float` or :any:`None`: Search radius for local kriging.
+
+        If None, all conditioning points are used (global kriging).
+        Switching between local and global kriging updates the kriging setup.
+        """
+        return self._local_radius
+
+    @local_radius.setter
+    def local_radius(self, value):
+        if value is None:
+            if self.is_multi:
+                raise ValueError(
+                    "Krige: multiple fields (2D cond_val) need a local_radius."
+                )
+        else:
+            if not self._supports_local:
+                raise NotImplementedError(
+                    f"{self.name}: local kriging is not supported. "
+                    "Subclasses of Krige have to set "
+                    "'_supports_local = True' to enable it."
+                )
+            value = float(value)
+            if not (np.isfinite(value) and value > 0):
+                raise ValueError("Krige: local_radius has to be > 0.")
+        was_local = self.is_local
+        self._local_radius = value
+        # update setup if conditions are present and the mode has changed
+        if self._cond_pos is not None and was_local != self.is_local:
+            self._update_setup()
+
+    @property
+    def is_local(self):
+        """:class:`bool`: Whether local kriging is used."""
+        return self._local_radius is not None
+
+    @property
+    def is_multi(self):
+        """:class:`bool`: Whether multiple fields are given (2D cond_val)."""
+        return np.ndim(self._cond_val) == 2
 
     @property
     def cond_pos(self):
@@ -642,7 +902,7 @@ class Krige(Field):
     @property
     def cond_no(self):
         """:class:`int`: The number of the conditions."""
-        return len(self._cond_val)
+        return len(self._cond_pos[0])
 
     @property
     def cond_ext_drift(self):
@@ -697,7 +957,7 @@ class Krige(Field):
 
     @property
     def krige_size(self):
-        """:class:`int`: Size of the kriging system."""
+        """:class:`int`: Size of the (global) kriging system."""
         return self.cond_no + self.drift_no + int(self.unbiased)
 
     @property
@@ -717,7 +977,8 @@ class Krige(Field):
 
     def __repr__(self):
         """Return String representation."""
+        local = f", local_radius={self.local_radius}" if self.is_local else ""
         return (
             f"{self.name}(model={self.model.name}, "
-            f"cond_no={self.cond_no}{self._fmt_mean_norm_trend()})"
+            f"cond_no={self.cond_no}{local}{self._fmt_mean_norm_trend()})"
         )

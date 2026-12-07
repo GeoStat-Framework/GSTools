@@ -468,6 +468,35 @@ class TestCokriging(unittest.TestCase):
         self.assertIs(gs.Correlogram, gs.cokriging.Correlogram)
         self.assertIs(gs.CollocatedCokriging, gs.cokriging.CollocatedCokriging)
 
+    def test_always_global(self):
+        """Test that the full kriging matrix is always present."""
+        correlogram = gs.MarkovModel1(
+            self.model, cross_corr=0.5, secondary_var=1.0
+        )
+        args = (correlogram, self.cond_pos, self.cond_val)
+        for ck in (
+            gs.cokriging.SimpleCollocated(*args),
+            gs.cokriging.IntrinsicCollocated(
+                *args, self.cond_pos, self.sec_cond_val
+            ),
+        ):
+            ref = ck(self.pos, secondary_data=self.sec_data)
+            # local kriging can't be activated
+            with self.assertRaises(NotImplementedError):
+                ck.local_radius = 1.0
+            with self.assertRaises(ValueError):
+                ck(self.pos, self.sec_data, min_neighbors=2)
+            self.assertFalse(ck.is_local)
+            self.assertEqual(ck._krige_mat.shape, (5, 5))
+            ck.set_condition()
+            self.assertEqual(ck._krige_mat.shape, (5, 5))
+            np.testing.assert_allclose(
+                ck(self.pos, secondary_data=self.sec_data), ref, rtol=1e-12
+            )
+        # no way to pass it on creation
+        with self.assertRaises(TypeError):
+            gs.cokriging.SimpleCollocated(*args, local_radius=1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

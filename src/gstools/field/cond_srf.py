@@ -104,7 +104,7 @@ class CondSRF(Field):
         field : :class:`numpy.ndarray`
             the conditioned SRF
         """
-        if getattr(self.krige, "is_multi", False):
+        if self.krige.is_multi:
             raise ValueError(
                 "CondSRF: krige holds multiple fields (2D cond_val), "
                 "only one field is supported."
@@ -116,6 +116,7 @@ class CondSRF(Field):
         kwargs["mesh_type"] = mesh_type
         kwargs["only_mean"] = False  # overwrite if given
         kwargs["return_var"] = True  # overwrite if given
+        kwargs["return_stats"] = False  # overwrite if given
         kwargs["post_process"] = False  # overwrite if given
         kwargs["store"] = [False, krige_name[1] if krige_save[1] else False]
         # update the model/seed in the generator if any changes were made
