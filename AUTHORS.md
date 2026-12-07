@@ -18,3 +18,4 @@ and was created by following people.
 - Tobias Glaubach, GitHub: [@TobiasGlaubach](https://github.com/TobiasGlaubach)
 - Evan Ricketts, GithHub [@EJRicketts](https://github.com/EJRicketts)
 - Niklas Abele, GitHub: [@n0228a](https://github.com/n0228a)
+- Stefan Klotz, Github: [@nafetsk](https://github.com/nafetsk)
