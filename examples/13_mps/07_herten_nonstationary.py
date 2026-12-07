@@ -47,7 +47,7 @@ reservoir and aquifer analogs*, Scientific Data 2, 150033,
 The section-to-NPZ conversion was supplied, not independently reconstructed.
 
 For a downloaded script, retain the ``input/`` and ``output/`` directories beside
-it. The gallery ZIP includes these assets. The inputs are
+it. The inputs are
 ``examples/13_mps/input/herten_s1_section.npz`` and the data attribution
 ``examples/13_mps/input/HERTEN-CC-BY-3.0.txt``.
 Local cell extents are plotted in metres, without georeferenced coordinates or
@@ -277,23 +277,15 @@ def regenerate(output, threads=2):
 
 
 def preview():
-    """Render the validated bundled raw cache without numerical regeneration."""
-    ti_data, spacing = load_input()
-    output = EXAMPLE_DIR / "output"
-    cache = output / "herten_nonstationary.npz"
-    manifest = json.loads((output / "herten_nonstationary.json").read_text())
-    if (
-        manifest["status"] != "passed"
-        or manifest["input_sha256"] != INPUT_HASH
-        or manifest["outputs"][cache.name] != file_hash(cache)
-    ):
-        raise ValueError("Herten preview provenance mismatch")
-    with np.load(cache, allow_pickle=False) as data:
-        fields = [
-            validate_field(data[k], ti_data.shape, np.unique(ti_data))
-            for k in ("stationary", "rotated")
-        ]
-    return plot_result(ti_data, *fields, spacing)
+    """Display the curated figure shipped with the gallery example."""
+    import matplotlib.pyplot as plt
+
+    image = plt.imread(EXAMPLE_DIR / "output" / "herten_nonstationary.png")
+    fig, ax = plt.subplots(figsize=(13, 8))
+    ax.imshow(image)
+    ax.set_axis_off()
+    fig.tight_layout()
+    return fig
 
 
 ###############################################################################

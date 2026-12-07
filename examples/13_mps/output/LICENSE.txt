@@ -1,10 +1,8 @@
-Bundled MPS saved results
-=========================
+Bundled MPS preview figures
+===========================
 
-This directory contains the precomputed figures and result files that the
-large MPS gallery examples display by default, so that the documentation can
-show high-quality results without running the expensive simulations during
-every Sphinx-Gallery build.
+The gallery uses these precomputed figures to display results without
+running the expensive simulations in each documentation build.
 
 Provenance
 ----------
@@ -28,14 +26,10 @@ not compared. Example 15 was run with this code in ``small`` mode (2
 realizations, with the external Zenodo archive) and finished without error;
 its saved figures were not replaced.
 
-``herten_nonstationary.json`` is the fork's original manifest and records the
-environment that produced it (including the fork's engine and its paths), not
-this code.
-
 Saved file to example
 ---------------------
 
-* ``herten_nonstationary.png``, ``.npz``, ``.json`` -- example 07
+* ``herten_nonstationary.png`` -- example 07
   (``07_herten_nonstationary.py``).
 * ``radial_nonstationarity.png`` -- example 08.
 * ``multivariate_context_channels.png`` -- example 09.
@@ -44,8 +38,7 @@ Saved file to example
 * ``continuous_stone_conditioning.png`` -- example 13.
 * ``three_dimensional_fluvsim_multifacies_3d.png``, ``..._slices.png``,
   ``..._proportions.png``, ``..._two_point_correlation.png`` -- example 14.
-* ``roussillon_hess_small_*.png`` and ``roussillon_hess_reproduction/`` --
-  example 15.
+* ``roussillon_hess_small_*.png`` -- example 15.
 
 Licences of the underlying data
 -------------------------------
@@ -63,7 +56,7 @@ Input provenance and third-party license information is documented in
 * ``three_dimensional_fluvsim_multifacies_*.png`` are derived from the bundled
   MPSlib Fluvsim five-facies 3D crop (LGPL-3.0, see
   ../input/MPSLIB-LGPL-3.0.txt).
-* ``herten_nonstationary.*`` are derived from the bundled Herten section
+* ``herten_nonstationary.png`` is derived from the bundled Herten section
   (CC BY 3.0).
 * ``roussillon_hess_*`` are derived from the open dataset of Dall'Alba et al.
   (2020), Zenodo, https://doi.org/10.5281/zenodo.4110278 (CC BY 4.0).
