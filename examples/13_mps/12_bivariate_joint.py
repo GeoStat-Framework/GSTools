@@ -9,15 +9,14 @@ smoothed version of the same image. This page follows the bivariate experiment
 in `Mariethoz et al. (2010) <https://doi.org/10.1029/2008WR007621>`_ and
 provides another check that the implementation reproduces the expected joint
 patterns. See the
-:ref:`context-variable example <sphx_glr_examples_13_mps_08_multivariate_context.py>`
+:ref:`context-variable example <sphx_glr_examples_13_mps_09_multivariate_context.py>`
 for the case where the secondary field is known everywhere and only facies are
 simulated.
 
 The bundled figure uses a 250x250 grid, 30 neighbors for each variable,
-``scan_fraction=0.5``, ``threshold=0.01``, seed 123, and four threads
-(bit-identical to the original serial run). For a more expensive DSBC-style
+``scan_fraction=0.5``, ``threshold=0.01``, seed 123, and four threads. For a more expensive DSBC-style
 experiment, try increasing both neighborhoods to 60 and
-setting ``threshold=0.0`` in the regeneration settings.
+setting ``threshold=None`` in the regeneration settings.
 
 .. note::
 
@@ -42,7 +41,6 @@ example_dir = (
 data_path = example_dir / "input" / "strebelle_facies_resistivity_ti.npz"
 output_dir = example_dir / "output"
 output_path = output_dir / "bivariate_joint_channels.png"
-
 
 ###############################################################################
 # **Small display and plotting helpers.**
@@ -112,7 +110,7 @@ ti_var2 = ti_var2_full[:grid_size, :grid_size]
 #
 # Both variables are simulated together, so each data event can compare
 # categorical channel facies and the continuous resistivity variable.
-ti = gs.TrainingImage(
+ti = gs.mps.TrainingImage(
     [
         gs.mps.Variable(
             "facies",
@@ -133,8 +131,8 @@ ti = gs.TrainingImage(
     ]
 )
 
-model = gs.MPSModel(ti, scan_fraction=0.5, threshold=0.01)
-ds = gs.DirectSampling(model)
+model = gs.mps.MPSModel(ti, scan_fraction=0.5, threshold=0.01)
+ds = gs.mps.DirectSampling(model)
 
 x = y = np.arange(grid_size, dtype=float)
 
@@ -147,13 +145,11 @@ x = y = np.arange(grid_size, dtype=float)
 generate_output = False
 if generate_output:
     output_dir.mkdir(exist_ok=True)
-    print(
-        f"Simulating unconditional bivariate field ({grid_size}x{grid_size})..."
-    )
+    print(f"Simulating unconditional bivariate field ({grid_size}x{grid_size})...")
     fields = ds([x, y], seed=123, num_threads=4)
 
-    sim_var1 = fields["facies"]
-    sim_var2 = fields["resistivity"]
+    sim_var1, sim_var2 = fields
+    assert np.isin(sim_var1, np.unique(ti_var1)).all()
 
     fig = plot_bivariate_result(ti_var1, ti_var2, sim_var1, sim_var2)
     fig.savefig(output_path, dpi=180, bbox_inches="tight")

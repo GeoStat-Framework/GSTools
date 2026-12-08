@@ -18,6 +18,7 @@ from gstools.mps._validation import _validate_real_data, exact_count
 from gstools.mps.model import MPSModel
 from gstools.mps.nonstationary import build_zone_selector, resolve_spec
 from gstools.mps.simulate import _simulate_model
+from gstools.normalizer.base import Normalizer
 from gstools.normalizer.tools import apply_mean_norm_trend
 from gstools.random.rng import RNG
 from gstools.tools.geometric import no_of_angles
@@ -36,6 +37,14 @@ def _seed_value(value, name):
     """Validate a Direct Sampling seed before creating or changing streams."""
     if _is_unset(value):
         return None
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError(
+            f"DirectSampling.{name} must be an integer, not a bool"
+        )
+    if isinstance(value, (str, bytes)):
+        raise TypeError(
+            f"DirectSampling.{name} must be an integer, got {value!r}"
+        )
     return exact_count(value, minimum=0, context=f"DirectSampling.{name}")
 
 
@@ -125,6 +134,52 @@ def _closest_per_node(flat, dist_sq):
     return sorted_flat[first], order[first]
 
 
+_MODEL_TRANSFORMS = ("binary", "discrete", "zinnharvey")
+_MODEL_TRANSFORM_SUFFIXES = (
+    "force_moments",
+    "uniform",
+    "arcsin",
+    "uquad",
+)
+
+
+def _check_entry(kind, name, value):
+    """Validate one per-variable entry; return it (normalizer classes instantiated)."""
+    if kind == "normalizer":
+        if isinstance(value, type) and issubclass(value, Normalizer):
+            value = value()
+        if not isinstance(value, Normalizer):
+            raise ValueError(
+                f"DirectSampling: normalizer for {name!r} must be a "
+                "Normalizer instance or subclass."
+            )
+        return value
+    if not callable(value) and (
+        isinstance(value, (str, bytes, bool)) or not np.isscalar(value)
+    ):
+        raise ValueError(
+            f"DirectSampling: {kind} for {name!r} must be a number or callable."
+        )
+    return value
+
+
+def _processing_property(kind, base):
+    """Field property that also accepts a ``{variable name: value}`` dict."""
+
+    def fset(self, value):
+        if isinstance(value, dict):
+            value = {k: _check_entry(kind, k, v) for k, v in value.items()}
+            self._check_processing_names(value)
+            setattr(self, "_" + kind, value)
+        else:
+            base.fset(self, value)
+
+    def fget(self):
+        return getattr(self, "_" + kind)
+
+    return property(fget, fset, doc=base.__doc__)
+
+
 class DirectSampling(Field):
     """Multiple Point Statistics simulation using Direct Sampling.
 
@@ -143,6 +198,11 @@ class DirectSampling(Field):
     seed : int, None or nan, optional
         Master RNG seed. ``None`` or the default ``nan`` initializes from
         fresh entropy. DS uses spawned SeedSequences and MT19937 streams.
+
+    mean, normalizer, trend : optional
+        Downstream field transformations for continuous variables. Each accepts
+        a global setting or a mapping from variable name to setting. The
+        defaults leave values unchanged.
 
     Notes
     -----
@@ -165,6 +225,10 @@ class DirectSampling(Field):
         self,
         model,
         seed=np.nan,
+        *,
+        mean=None,
+        normalizer=None,
+        trend=None,
     ):
         if not isinstance(model, MPSModel):
             raise TypeError(
@@ -173,26 +237,52 @@ class DirectSampling(Field):
                 "DirectSampling(MPSModel(ti, scan_fraction=…))"
             )
 
-        super().__init__(model=None, dim=model.ti.ndim, value_type="scalar")
+        super().__init__(
+            model=None,
+            dim=model.ti.ndim,
+            value_type="scalar",
+            mean=mean,
+            normalizer=normalizer,
+            trend=trend,
+        )
         # Retain the MPSModel as the single source of truth for search
         # parameters. It is NOT stored in Field._model (which stays None) —
         # Field.pre_pos/field_dim/latlon/temporal assume a CovModel there.
         self._mps_model = model
-        self._ti = model.ti
         self._num_threads = None
         self._cond_pos = None
         self._cond_val = None
+        self._cond_variable = None
+        self._categorical_fields = set()
         self._mv_mean = {}
         self._mv_normalizer = {}
         self._mv_trend = {}
         self.rng = RNG(_seed_value(seed, "seed"), seed_sequence=True)
-        if model.ti.multivariate:
-            for v in model.ti.variables:
-                if v.name in dir(self):
-                    raise ValueError(
-                        f"DirectSampling: variable name {v.name!r} collides with an "
-                        f"existing attribute."
-                    )
+        self._check_ti_names()
+        for kind in ("mean", "normalizer", "trend"):
+            self._check_processing_names(getattr(self, kind))
+
+    mean = _processing_property("mean", Field.mean)
+    normalizer = _processing_property("normalizer", Field.normalizer)
+    trend = _processing_property("trend", Field.trend)
+
+    def _check_processing_names(self, value):
+        """Raise if a dict argument names a missing or categorical variable."""
+        ti = getattr(getattr(self, "_mps_model", None), "ti", None)
+        if not isinstance(value, dict) or ti is None:
+            return
+        cont = {v.name for v in ti.variables if not v.categorical}
+        bad = sorted(set(value) - cont, key=str)
+        if bad:
+            raise ValueError(
+                f"DirectSampling: mean/normalizer/trend dict names {bad} are "
+                f"not continuous variables of the TI (continuous: {sorted(cont)})."
+            )
+
+    def _per_variable(self, kind, name):
+        """Value of ``kind`` for variable ``name`` (a dict is looked up)."""
+        value = getattr(self, "_" + kind)
+        return value.get(name) if isinstance(value, dict) else value
 
     def __call__(
         self,
@@ -212,7 +302,7 @@ class DirectSampling(Field):
         and is also returned. For a multivariate training image no single
         ``self.field`` is set — each variable is stored under its own name
         (accessible via ``self[variable]`` / :attr:`all_fields`) and a
-        ``{variable: numpy.ndarray}`` dict is returned.
+        ``{variable: numpy.ndarray}`` tuple is returned.
 
         Parameters
         ----------
@@ -260,34 +350,43 @@ class DirectSampling(Field):
             Hard-data preservation refers to the raw DS field; these downstream
             transformations can change its displayed numeric values.
             Default: :any:`True`
-        store : :class:`bool` or :class:`str`, optional
-            Whether to store the field (``True``), not store it (``False``),
-            or store it under a custom name (string).
-            Default: :any:`True`
+        store : bool, str, or list of str, optional
+            Use the default names (True), skip storage (False), or choose
+            names for stored fields. For several variables a list gives one
+            name per variable in declaration order. Default: True.
         Returns
         -------
-        field : :class:`numpy.ndarray` or :class:`dict`
-            For a univariate training image, the simulated field (also saved as
-            ``self.field``). For a multivariate training image, a
-            ``{variable: numpy.ndarray}`` dict with all variables on equal
-            footing — each is also stored as a named field accessible via
-            ``self[variable]`` / :attr:`all_fields`.
+        field : numpy.ndarray or tuple of numpy.ndarray
+            One array for a one-variable training image. Multiple variables
+            return a tuple of arrays in declaration order. Saved fields can be
+            accessed by name via ``self[name]`` or :attr:`all_fields`.
         """
         if mesh_type != "structured":
             raise ValueError(
                 "DirectSampling: only structured grids are supported."
             )
-        if self._ti.multivariate and isinstance(store, str):
-            # A multivariate run produces one field per variable; there is no
-            # single privileged field to store under a custom name. Reject it
-            # explicitly rather than silently dropping the name (the fields are
-            # always stored under their variable names).
+        variables = self._ti.variables
+        if self._ti.ndim != self.dim:
             raise ValueError(
-                "DirectSampling: a custom store name is not supported for "
-                "multivariate training images; each variable is stored under "
-                "its own name. Use store=True/False instead."
+                "DirectSampling: replacement TI dimension differs from the sampler"
             )
-        name, save = self.get_store_config(store)
+        self._check_ti_names()
+        self._check_conditioning_names()
+        for kind in ("mean", "normalizer", "trend"):
+            self._check_processing_names(getattr(self, kind))
+            self._check_processing_names(getattr(self, "_mv_" + kind) or None)
+        if len(variables) == 1 and not isinstance(store, (list, tuple)):
+            name, save = self.get_store_config(store)
+            names, saves = [name], [save]
+        else:
+            defaults = (
+                [v.name for v in variables]
+                if len(variables) > 1
+                else ["field"]
+            )
+            names, saves = self.get_store_config(
+                store, defaults, len(variables)
+            )
         pos, shape = self.pre_pos(pos, mesh_type)
         # Reject non-finite grid coordinates before snapping, coordinate maps or
         # stored field metadata can use them (audit DS15). Nonuniform *finite*
@@ -352,7 +451,7 @@ class DirectSampling(Field):
             )
             self._check_penalty_codes(
                 values,
-                include_cleanup=self._mps_model.post_processing > 0,
+                include_cleanup=self._mps_model.post_processing is not None,
             )
         conditions = self._conditions_to_grid(self.pos)
         if active_mask is not None and conditions is not None:
@@ -371,67 +470,93 @@ class DirectSampling(Field):
         master_seed = _seed_value(seed, "seed")
         path_seed = _seed_value(path_seed, "path_seed")
         node_seed = _seed_value(node_seed, "node_seed")
-        if seed is None or master_seed is not None:
-            self.rng.seed = master_seed
-        rng_path = (
-            self.rng.random
-            if path_seed is None
-            else RNG(path_seed, seed_sequence=True).random
-        )
-        rng_nodes = (
-            self.rng.random
-            if node_seed is None
-            else RNG(node_seed, seed_sequence=True).random
-        )
+
+        def control_streams():
+            if seed is None or master_seed is not None:
+                self.rng.seed = master_seed
+            rng_path = (
+                self.rng.random
+                if path_seed is None
+                else RNG(path_seed, seed_sequence=True).random
+            )
+            rng_nodes = (
+                self.rng.random
+                if node_seed is None
+                else RNG(node_seed, seed_sequence=True).random
+            )
+            return rng_path, rng_nodes
+
         result = _simulate_model(
             self._mps_model,
             shape,
-            rng_path,
-            rng_nodes,
+            None,
+            None,
             conditions=conditions,
             num_threads=n_threads,
             rotation_map=rotation_map,
             scale_map=scale_map,
             path=path,
             zone_selector=zone_selector,
+            control_streams=control_streams,
         )
-        # Branch only on the return type: multivariate → dict of named arrays;
-        # univariate → bare array (unwrap the single None key).
-        if self._ti.multivariate:
-            # Equal treatment: every variable is a first-class named field
-            # (no privileged primary). Returned as a dict keyed by variable name.
-            # Per-variable transforms (mean/normalizer/trend) are applied here
-            # using the dicts set via set_mv_transforms(); variables absent from
-            # those dicts fall back to the inherited self.mean/normalizer/trend.
-            # post_field is then called with process=False to handle storage only.
-            out = {}
-            for v in self._ti.variables:
-                fld = result[v.name]
-                if post_process and not v.categorical:
-                    mv_mean = self._mv_mean.get(v.name, self.mean)
-                    mv_norm = self._mv_normalizer.get(v.name, self.normalizer)
-                    mv_trend = self._mv_trend.get(v.name, self.trend)
-                    fld = apply_mean_norm_trend(
-                        pos=self.pos,
-                        field=fld,
-                        mesh_type=self.mesh_type,
-                        value_type=self.value_type,
-                        mean=mv_mean,
-                        normalizer=mv_norm,
-                        trend=mv_trend,
-                        check_shape=False,
-                        stacked=False,
-                    )
-                out[v.name] = self.post_field(
-                    fld, name=v.name, process=False, save=save
+        # Every variable is a named field; the output is unwrapped in one place.
+        # Categorical variables are never mean/normalizer/trend-processed.
+        skipped = [v.name for v in self._ti.variables if v.categorical]
+        if (
+            post_process
+            and skipped
+            and (
+                not isinstance(self.mean, dict)
+                and self.mean is not None
+                or not isinstance(self.trend, dict)
+                and self.trend is not None
+                or not isinstance(self.normalizer, dict)
+                and type(self.normalizer) is not Normalizer
+            )
+        ):
+            warnings.warn(
+                "DirectSampling: mean/normalizer/trend are not applied to "
+                f"categorical variable(s) {skipped}.",
+                UserWarning,
+                stacklevel=2,
+            )
+        out = []
+        per_var = any(
+            isinstance(getattr(self, k), dict) or getattr(self, "_mv_" + k)
+            for k in ("mean", "normalizer", "trend")
+        )
+        for v, name, save in zip(variables, names, saves):
+            process = post_process and not v.categorical
+            field = result[v.name]
+            if process and per_var:
+                field = apply_mean_norm_trend(
+                    self.pos,
+                    np.array(field, dtype=np.double).reshape(self.field_shape),
+                    mean=self._mv_mean.get(
+                        v.name, self._per_variable("mean", v.name)
+                    ),
+                    normalizer=self._mv_normalizer.get(
+                        v.name, self._per_variable("normalizer", v.name)
+                    ),
+                    trend=self._mv_trend.get(
+                        v.name, self._per_variable("trend", v.name)
+                    ),
+                    mesh_type=self.mesh_type,
+                    check_shape=False,
                 )
-            return out
-        return self.post_field(
-            result[self._ti.variables[0].name],
-            name,
-            post_process and not self._ti.variables[0].categorical,
-            save,
-        )
+                process = False
+            out.append(
+                self.post_field(field, name=name, process=process, save=save)
+            )
+            if save and v.categorical:
+                self._categorical_fields.add(name)
+        return out[0] if len(out) == 1 else tuple(out)
+
+    def post_field(self, field, name="field", process=True, save=True):
+        """Same as :meth:`Field.post_field`; a newly stored field is not categorical."""
+        if save:
+            self._categorical_fields.discard(str(name))
+        return super().post_field(field, name, process, save)
 
     def _conditions_to_grid(self, axes):
         """Snap conditioning points to nearest grid nodes (Mariethoz2010 §3 ¶12).
@@ -546,66 +671,98 @@ class DirectSampling(Field):
         # converted and validated into locals first, and ``self._cond_pos`` /
         # ``self._cond_val`` are reassigned only after every check passes, so a
         # rejected update never corrupts the state a later simulation reuses.
+        if cond_pos is None and cond_val is None:
+            self._cond_pos = self._cond_val = self._cond_variable = None
+            return
         _validate_real_data(
             cond_pos, False, "DirectSampling conditioning positions"
         )
-        if self._ti.multivariate and isinstance(cond_val, dict):
-            if not cond_val:
-                raise ValueError("DirectSampling: cond_val must not be empty")
-            unknown = set(cond_val) - {v.name for v in self._ti.variables}
-            if unknown:
+        pos = np.asarray(cond_pos, dtype=np.double).reshape(self.dim, -1)
+        _check_finite_positions(pos)
+        only_name = None if self._ti.multivariate else self._ti.variable().name
+        if not isinstance(cond_val, dict):
+            if only_name is None:
                 raise ValueError(
-                    f"cond_val contains unknown variable(s): {sorted(unknown)}. "
-                    f"TI variables are: {sorted(v.name for v in self._ti.variables)}"
+                    "DirectSampling: cond_val must be a dict {variable: array} "
+                    "for multivariate TrainingImages."
                 )
-            cond_pos_arr = np.asarray(cond_pos, dtype=np.double).reshape(
-                self.dim, -1
-            )
-            _check_finite_positions(cond_pos_arr)
-            n_cond = cond_pos_arr.shape[1]
-            local_val = {}
-            for v, a in cond_val.items():
-                arr = _condition_values(a, self._ti.variable(v))
-                # Require exactly one scalar per conditioning position; reject an
-                # (N, k) array up front instead of failing later in snapping with
-                # an ambiguous-truth error (audit DS08).
-                if arr.ndim != 1:
-                    raise ValueError(
-                        f"DirectSampling: cond_val[{v!r}] must be a 1-D array "
-                        f"with one value per conditioning position; got shape "
-                        f"{arr.shape!r}."
-                    )
-                if arr.shape[0] != n_cond:
-                    raise ValueError(
-                        "DirectSampling: all cond_val arrays must match the "
-                        f"conditioning-position count ({n_cond}); got "
-                        f"{arr.shape[0]} for {v!r}."
-                    )
-                local_val[v] = arr
-            self._check_penalty_codes(local_val)  # DS09
-            self._cond_pos = cond_pos_arr
-            self._cond_val = local_val
-        elif self._ti.multivariate:
+            cond_val = {only_name: cond_val}
+        if not cond_val:
+            raise ValueError("DirectSampling: cond_val must not be empty")
+        unknown = set(cond_val) - {v.name for v in self._ti.variables}
+        if unknown:
             raise ValueError(
-                "DirectSampling: cond_val must be a dict {variable: array} "
-                "for multivariate TrainingImages."
+                f"cond_val contains unknown variable(s): {sorted(unknown)}. "
+                f"TI variables are: {sorted(v.name for v in self._ti.variables)}"
             )
-        else:
-            from gstools.krige.tools import set_condition as _gs_set_condition
+        values = {}
+        for name, value in cond_val.items():
+            arr = _condition_values(value, self._ti.variable(name))
+            if arr.ndim != 1:
+                raise ValueError(
+                    f"DirectSampling: cond_val[{name!r}] must be a 1-D array "
+                    f"with one value per conditioning position; got shape {arr.shape!r}."
+                )
+            if arr.size != pos.shape[1]:
+                raise ValueError(
+                    "DirectSampling: cond_val length mismatch. All arrays must "
+                    f"match the conditioning-position count ({pos.shape[1]}); "
+                    f"got {arr.size} for {name!r}."
+                )
+            values[name] = arr
+        self._check_penalty_codes(values)
+        informed = np.logical_or.reduce(
+            [np.isfinite(arr) for arr in values.values()]
+        )
+        if not informed.all():
+            warnings.warn(
+                f"DirectSampling.set_condition: {int((~informed).sum())} "
+                "conditioning point(s) without any finite value were dropped.",
+                UserWarning,
+                stacklevel=2,
+            )
+        uncovered = {
+            name: count
+            for name, arr in values.items()
+            if (count := self._count_uncovered(name, arr))
+        }
+        if uncovered:
+            warnings.warn(
+                f"DirectSampling.set_condition: {sum(uncovered.values())} "
+                f"conditioning value(s) of variable(s) {list(uncovered)} cannot "
+                "be reproduced by the training image(s) (absent category, "
+                "or outside the TI range).",
+                UserWarning,
+                stacklevel=2,
+            )
+        self._cond_pos = pos[:, informed]
+        self._cond_variable = only_name
+        self._cond_val = (
+            {name: arr[informed] for name, arr in values.items()}
+            if only_name is None
+            else values[only_name][informed]
+        )
 
-            # Validate into locals BEFORE storing so a non-finite position does
-            # not leave invalid conditioning installed (audit DS08 univariate).
-            local_pos, local_val = _gs_set_condition(
-                cond_pos,
-                _condition_values(cond_val, self._ti.variables[0]),
-                self.dim,
-            )
-            _check_finite_positions(local_pos)
-            uv_name = self._ti.variables[0].name
-            self._check_penalty_codes(
-                {uv_name: np.asarray(local_val, dtype=np.double)}
-            )  # DS09
-            self._cond_pos, self._cond_val = local_pos, local_val
+    def _count_uncovered(self, name, values):
+        """Count finite hard values outside the support of the configured TIs."""
+        values = values[np.isfinite(values)]
+        if not values.size:
+            return 0
+        domains = [self._ti, *(zone.ti for zone in self._mps_model.zones)]
+        data = [ti.variable(name).data for ti in domains]
+        missing = np.ones(values.size, dtype=bool)
+        if self._ti.variable(name).categorical:
+            for array in data:
+                missing &= ~np.isin(values, array)
+        else:
+            samples = [array[np.isfinite(array)] for array in data]
+            finite = [array for array in samples if array.size]
+            if not finite:
+                return 0
+            low = min(array.min() for array in finite)
+            high = max(array.max() for array in finite)
+            missing = (values < low) | (values > high)
+        return int(missing.sum())
 
     def _check_penalty_codes(self, values_by_name, include_cleanup=True):
         """Screen hard category codes against active penalty matrices (DS09).
@@ -631,19 +788,16 @@ class DirectSampling(Field):
                 checks.setdefault(var.name, []).append(
                     (var.penalty_matrix.shape[0], "penalty_matrix")
                 )
-        overrides = (
-            self._mps_model.post_processing_variables
-            if include_cleanup
-            else []
-        )
-        for ov in overrides:
-            if ov.penalty_matrix is not None:
-                checks.setdefault(ov.name, []).append(
-                    (
-                        ov.penalty_matrix.shape[0],
-                        "post_processing penalty_matrix",
+        post_ti = self._mps_model._resolved.post_ti
+        if include_cleanup and post_ti is not None:
+            for var in post_ti.variables:
+                if var.penalty_matrix is not None:
+                    checks.setdefault(var.name, []).append(
+                        (
+                            var.penalty_matrix.shape[0],
+                            "post_processing penalty_matrix",
+                        )
                     )
-                )
         for name, matrix_checks in checks.items():
             if name not in values_by_name:
                 continue
@@ -689,10 +843,91 @@ class DirectSampling(Field):
                 v: _set_mean_trend(t, self.dim) for v, t in trend.items()
             }
 
+    def _check_ti_names(self):
+        """Reject variable names that collide with an attribute other than a stored field."""
+        names = [v.name for v in self._ti.variables]
+        if len(names) > 1:
+            for name in names:
+                if name not in self.field_names and name in dir(self):
+                    raise ValueError(
+                        f"DirectSampling: variable name {name!r} collides "
+                        "with an existing attribute."
+                    )
+
+    def _check_conditioning_names(self):
+        if self._cond_val is None:
+            return
+        names = {v.name for v in self._ti.variables}
+        supplied = (
+            set(self._cond_val)
+            if isinstance(self._cond_val, dict)
+            else {self._cond_variable}
+        )
+        extra = supplied - names
+        if extra or isinstance(self._cond_val, dict) != self._ti.multivariate:
+            raise ValueError(
+                "DirectSampling: conditioning refers to variable(s) "
+                f"{sorted(supplied)!r}, but the TI was replaced. Call set_condition again."
+            )
+
+    def transform(
+        self, method, field="field", store=True, process=False, **kwargs
+    ):
+        """Apply a field transformation to the stored field ``field``.
+
+        Same as :meth:`Field.transform`; use the variable name as ``field``
+        for multivariate output. Transformations that read the covariance
+        model (``discrete``, ``zinnharvey``, ``normal_force_moments``,
+        ``normal_to_uniform``, ``normal_to_arcsin``, ``normal_to_uquad``,
+        and ``binary`` unless ``upper`` and ``lower`` are given)
+        raise :class:`ValueError`.
+
+        Raises
+        ------
+        ValueError
+            If ``method`` needs a covariance model.
+        """
+        binary_ok = (
+            str(method) == "binary"
+            and kwargs.get("upper") is not None
+            and kwargs.get("lower") is not None
+        )
+        if not binary_ok and (
+            str(method) in _MODEL_TRANSFORMS
+            or str(method).endswith(_MODEL_TRANSFORM_SUFFIXES)
+        ):
+            raise ValueError(
+                f"DirectSampling.transform: {method!r} needs a covariance "
+                "model, which DirectSampling does not have."
+            )
+        if process and any(
+            isinstance(getattr(self, k), dict)
+            for k in ("mean", "normalizer", "trend")
+        ):
+            raise ValueError(
+                "DirectSampling.transform: process=True is not available with "
+                "per-variable mean/normalizer/trend dicts; process the field "
+                "yourself or use process=False."
+            )
+        if field in self._categorical_fields and field in self.field_names:
+            warnings.warn(
+                f"DirectSampling.transform: field {field!r} is categorical; "
+                "the result leaves the training-image code set.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return super().transform(
+            method, field=field, store=store, process=process, **kwargs
+        )
+
     @property
     def mps_model(self):
         """:any:`MPSModel`: the search-parameter configuration (training image + parameters)."""
         return self._mps_model
+
+    @property
+    def _ti(self):
+        return self._mps_model.ti
 
     @property
     def ti(self):

@@ -1,18 +1,16 @@
 """MPS configuration object — training image and search parameters."""
 
 import warnings
-from copy import deepcopy
+from typing import NamedTuple
 
 import numpy as np
 
-from gstools.mps._validation import exact_count
+from gstools.mps._validation import read_only_copy
+from gstools.mps.post_processing import PostProcessing
 from gstools.mps.training_image import (
-    _REPLACE_FIELDS,
     TrainingImage,
-    Variable,
     _check_category_codes,
     _post_pass_n_neighbors,
-    _resolve_post_ti,
 )
 from gstools.mps.zone import Zone
 from gstools.tools.geometric import no_of_angles
@@ -21,169 +19,6 @@ __all__ = ["MPSModel", "PostProcessing"]
 
 _VALID_BOUNDARY = ("strict", "partial")
 _VALID_SCAN_PATH = ("sequential", "random")
-_VALID_POST_PATH = ("same", "random", "sequential")
-
-
-def _validate_post_processing(value):
-    """Validate the post-processing pass count: a non-negative integer.
-
-    Rejects a fractional value *before* truncating it (audit DS15): the earlier
-    ``int(value)`` silently turned ``0.9`` into ``0`` and ``1.9`` into ``1``
-    despite the integer-count API. ``bool`` is accepted as an explicit 0/1, and
-    NumPy integer types are supported without conversion through float64.
-    """
-    return exact_count(value, minimum=0, context="MPSModel: post_processing")
-
-
-def _validate_post_processing_factor(value):
-    """Validate p_f > 0 and finite (it divides the main f and n_neighbors)."""
-    v = float(value)
-    if not (np.isfinite(v) and v > 0.0 and np.isfinite(1.0 / v)):
-        raise ValueError(
-            "MPSModel: post_processing_factor must be finite and > 0, "
-            f"got {value!r}"
-        )
-    return v
-
-
-def _validate_post_processing_path(value):
-    """None -> inherit main-path mode; str from _VALID_POST_PATH; else (N, dim) array."""
-    if value is None or (isinstance(value, str) and value in _VALID_POST_PATH):
-        return value
-    if isinstance(value, str):
-        raise ValueError(
-            f"MPSModel: post_processing_path must be one of "
-            f"{_VALID_POST_PATH!r}, an (N, dim) integer array, or None "
-            f"(inherit the main path mode), got {value!r}"
-        )
-    arr = np.asarray(value)
-    if arr.ndim != 2:
-        raise ValueError(
-            f"MPSModel: an explicit post_processing_path must be a 2-D "
-            f"(N, dim) array, got shape {arr.shape!r}"
-        )
-    return arr
-
-
-def _validate_post_processing_variables(
-    post_processing_variables, primary_ti, zones=()
-):
-    """Validate a list[Variable] of post-processing overrides against primary_ti."""
-    if post_processing_variables is None:
-        return []
-    post_processing_variables = list(post_processing_variables)
-    if not all(isinstance(v, Variable) for v in post_processing_variables):
-        raise TypeError(
-            "MPSModel: post_processing_variables must be a list of Variable "
-            "objects."
-        )
-    names = [v.name for v in post_processing_variables]
-    if len(set(names)) != len(names):
-        raise ValueError(
-            f"MPSModel: post_processing_variables names must be unique, "
-            f"got {names!r}."
-        )
-    primary_names = {v.name for v in primary_ti.variables}
-    unknown = set(names) - primary_names
-    if unknown:
-        raise ValueError(
-            f"MPSModel: post_processing_variables name(s) "
-            f"{sorted(map(str, unknown))!r} not found in the primary TI's "
-            f"variables {sorted(map(str, primary_names))!r}."
-        )
-    # An override changes search settings only: post-processing pastes from the
-    # primary (and zone) data, so its data and categorical kind must match.
-    for ov in post_processing_variables:
-        pv = primary_ti.variable(ov.name)
-        label = f"post_processing_variables[{ov.name!r}]"
-        same_data = ov.data is pv.data or np.array_equal(
-            ov.data, pv.data, equal_nan=True
-        )
-        if ov.categorical != pv.categorical or not same_data:
-            raise ValueError(
-                f"MPSModel: {label} must keep the primary Variable's data "
-                "and categorical kind; build it with "
-                "ti.variable(name).replace(...)."
-            )
-        if ov.penalty_matrix is not None:
-            for i, z in enumerate(zones):
-                _check_category_codes(
-                    z.ti.variable(ov.name).data,
-                    ov.penalty_matrix.shape[0],
-                    f"MPSModel: zones[{i}].ti data (checked against "
-                    f"{label}.penalty_matrix)",
-                )
-    # Early check of the post-pass TI (weights set on all variables or none).
-    _resolve_post_ti(primary_ti, post_processing_variables)
-    return post_processing_variables
-
-
-def _validate_post_pass_effort(ti, post_processing, p_f, overrides):
-    """Early check that post-pass neighbour counts are valid (variation >= 2)."""
-    if post_processing > 0:
-        _post_pass_n_neighbors(_resolve_post_ti(ti, overrides), p_f)
-
-
-def _validate_post_processing_mask(value):
-    """Light validation only; grid-dependent shape is re-checked at call time."""
-    if value is None:
-        return None
-    arr = np.asarray(value)
-    if arr.dtype != bool:
-        raise TypeError(
-            f"MPSModel: post_processing_mask must be a boolean array or "
-            f"None, got dtype {arr.dtype!r}."
-        )
-    return arr
-
-
-class PostProcessing:
-    """Settings for Direct Sampling cleanup passes.
-
-    Pass this object as the post_processing argument of MPSModel. The factor
-    divides the scan fraction and neighbor counts. The path determines the
-    revisit order, and a boolean mask selects the active nodes to revisit.
-    The overrides dictionary maps variable names (None for an anonymous TI)
-    to dictionaries of search settings. Omitted settings inherit from the
-    primary variable.
-    """
-
-    def __init__(
-        self, passes, *, factor=1.0, path=None, overrides=None, mask=None
-    ):
-        self.passes = exact_count(
-            passes, minimum=1, context="PostProcessing.passes"
-        )
-        self.factor = _validate_post_processing_factor(factor)
-        self.path = deepcopy(_validate_post_processing_path(path))
-        self.mask = deepcopy(_validate_post_processing_mask(mask))
-        if overrides is not None and not isinstance(overrides, dict):
-            raise TypeError("PostProcessing.overrides must be a dictionary")
-        self.overrides = deepcopy(overrides) if overrides is not None else {}
-        for name, fields in self.overrides.items():
-            if not isinstance(fields, dict):
-                raise TypeError(
-                    f"PostProcessing.overrides[{name!r}] must be a dictionary"
-                )
-            unknown = set(fields) - _REPLACE_FIELDS
-            if unknown:
-                raise ValueError(
-                    f"PostProcessing.overrides[{name!r}]: unknown search fields "
-                    f"{sorted(map(str, unknown))!r}"
-                )
-
-    def _variables(self, ti):
-        variables = {v.name: v for v in ti.variables}
-        unknown = set(self.overrides) - variables.keys()
-        if unknown:
-            raise ValueError(
-                "PostProcessing.overrides: unknown variables "
-                f"{sorted(map(str, unknown))!r}"
-            )
-        return [
-            variables[name].replace(**fields)
-            for name, fields in self.overrides.items()
-        ]
 
 
 def _validate_active_mask(value):
@@ -210,7 +45,7 @@ def _validate_boundary(value):
 
 def _validate_scan_path(value):
     """Validate scan_path; return normalized value or raise ValueError."""
-    if value not in _VALID_SCAN_PATH:
+    if not isinstance(value, str) or value not in _VALID_SCAN_PATH:
         raise ValueError(
             f"MPSModel: scan_path must be one of {_VALID_SCAN_PATH!r}, "
             f"got {value!r}"
@@ -228,14 +63,16 @@ def _validate_scan_fraction(value):
 
 
 def _validate_threshold(value):
-    """Validate a finite threshold, with None equivalent to zero."""
+    """Validate a finite threshold, where None selects best-candidate mode."""
     if value is None:
-        return 0.0
+        return None
     v = float(value)
     if not np.isfinite(v):
         raise ValueError(f"MPSModel: threshold must be finite, got {value!r}")
-    if v < 0:
-        raise ValueError(f"MPSModel: threshold must be >= 0, got {value!r}")
+    if v <= 0:
+        raise ValueError(
+            f"MPSModel: threshold must be > 0 or None, got {value!r}"
+        )
     if v > 1.0:
         warnings.warn(
             "MPSModel: threshold > 1.0 accepts the first selectable "
@@ -245,6 +82,25 @@ def _validate_threshold(value):
             stacklevel=3,
         )
     return v
+
+
+def _validate_ti(value):
+    """Return ``value`` if it is a TrainingImage, else raise ``TypeError``."""
+    if not isinstance(value, TrainingImage):
+        raise TypeError(
+            f"MPSModel: ti must be a TrainingImage, got {type(value)!r}"
+        )
+    return value
+
+
+def _validate_post_processing(value):
+    """None (off) or a PostProcessing; anything else raises ``TypeError``."""
+    if value is not None and not isinstance(value, PostProcessing):
+        raise TypeError(
+            "MPSModel: post_processing must be a PostProcessing or None, "
+            f"got {type(value)!r}."
+        )
+    return value
 
 
 def _validate_rotation(spec, dim):
@@ -268,7 +124,7 @@ def _validate_rotation(spec, dim):
     arr = np.asarray(spec, dtype=np.float64)
     if not np.all(np.isfinite(arr)):
         raise ValueError("MPSModel: all rotation values must be finite.")
-    return arr
+    return read_only_copy(arr)
 
 
 def _validate_scale(spec, dim):
@@ -289,7 +145,7 @@ def _validate_scale(spec, dim):
             "MPSModel: all scale values must be > 0 "
             f"(minimum found: {float(np.min(arr))!r})."
         )
-    return arr
+    return read_only_copy(arr)
 
 
 def _validate_zones(zones, primary_ti):
@@ -312,8 +168,8 @@ def _validate_zones(zones, primary_ti):
         if set(zone_kinds) != set(primary_kinds):
             raise ValueError(
                 f"MPSModel: zones[{i}].ti variable set "
-                f"{sorted(map(str, zone_kinds))} does not match the primary "
-                f"TI's {sorted(map(str, primary_kinds))}."
+                f"{sorted(zone_kinds)} does not match the primary "
+                f"TI's {sorted(primary_kinds)}."
             )
         for name, kind in primary_kinds.items():
             if zone_kinds[name] != kind:
@@ -329,7 +185,7 @@ def _validate_zones(zones, primary_ti):
             # IndexError mid-scan (and a negative one would wrap silently).
             penalty_matrix = primary_ti.variable(name).penalty_matrix
             if penalty_matrix is not None:
-                label = "data" if name is None else f"variable {name!r} data"
+                label = f"variable {name!r} data"
                 _check_category_codes(
                     z.ti.variable(name).data,
                     penalty_matrix.shape[0],
@@ -339,154 +195,268 @@ def _validate_zones(zones, primary_ti):
     return zones
 
 
+class _Resolved(NamedTuple):
+    """What the TI-dependent checks produce: normalized zones and the post-pass TI."""
+
+    zones: list
+    post_ti: object  # TrainingImage, or None when post-processing is off
+    post_n_k: object  # {variable: neighbours per post-pass}, or None
+
+
+def _resolve_post(ti, zones, post):
+    """Apply the overrides of ``post`` to ``ti``; return ``(post_ti, post_n_k)``."""
+    if post is None:
+        return None, None
+    unknown = set(post.overrides) - {v.name for v in ti.variables}
+    if unknown:
+        raise ValueError(
+            f"MPSModel: post_processing overrides name(s) {sorted(unknown)!r} "
+            f"not found in the TI's variables {[v.name for v in ti.variables]!r}."
+        )
+    post_vars = []
+    for var in ti.variables:
+        fields = post.overrides.get(var.name)
+        if not fields:
+            post_vars.append(var)
+            continue
+        label = f"post_processing overrides[{var.name!r}]"
+        if var.categorical and fields.get("distance", "l1") != "l1":
+            raise ValueError(
+                f"MPSModel: {label}: distance applies to continuous variables."
+            )
+        try:
+            new = var.replace(**fields)
+        except ValueError as err:
+            raise ValueError(f"MPSModel: {label}: {err}") from err
+        if "penalty_matrix" in fields and new.penalty_matrix is not None:
+            for i, z in enumerate(zones):
+                _check_category_codes(
+                    z.ti.variable(var.name).data,
+                    new.penalty_matrix.shape[0],
+                    f"MPSModel: zones[{i}].ti data (checked against "
+                    f"{label}['penalty_matrix'])",
+                )
+        post_vars.append(new)
+    try:
+        post_ti = TrainingImage(post_vars)
+    except ValueError as err:
+        raise ValueError(
+            f"MPSModel: post_processing overrides: {err}"
+        ) from err
+    return post_ti, _post_pass_n_neighbors(post_ti, post.factor)
+
+
+def _spec_repr(val):
+    """Repr for a rotation/scale spec: callables by name, arrays by shape."""
+    if callable(val):
+        return getattr(val, "__name__", repr(val))
+    arr = np.asarray(val)
+    if arr.ndim == 0:
+        return repr(float(arr))
+    if arr.ndim == 1 and arr.size <= 4:
+        return repr(arr.tolist())
+    return f"array(shape={arr.shape})"
+
+
 class MPSModel:
     """MPS configuration: training image and search algorithm parameters.
 
     Analogous to ``CovModel``: holds the training image and the search
     hyper-parameters. Carries no seed, thread count, or backend selector —
     those are call-time concerns on :class:`~gstools.mps.DirectSampling`.
+    Every parameter is also a property that can be set later; the new value is
+    validated against the others and a failed set leaves the model unchanged.
 
     Parameters
     ----------
     ti : :any:`TrainingImage`
-        Training image (univariate or multivariate).
+        Training image.
     scan_fraction : :class:`float`, optional
         Fraction of the TI to scan per node (capped at the valid search
-        window). For a nonempty window, the budget is
-        max(1, min(window size, floor(fraction * selected TI size))). Zones use
-        their own TI size. Must be in (0, 1]. Default: 1.0.
-    threshold : float or None, optional
-        Default 0.0 (or None): select the lowest-distance selectable candidate
-        within the scan budget; an exact zero match may stop early. For finite
-        positive t, accept the first distance strictly below t, otherwise the
-        best visited candidate. Ties retain the first minimum. This is not an
-        exact-only rule or necessarily a full-TI scan. Hard data are preserved
-        independently of threshold.
-    boundary : :class:`str`, optional
-        Search-window strategy: ``"strict"`` (default) or ``"partial"``.
+        window). Must be in (0, 1]. Default: 1.0. Post-processing passes
+        scan ``scan_fraction / factor`` (see :class:`PostProcessing`).
+    threshold : :class:`float` or None, optional
+        Distance threshold for early acceptance (Mariethoz2010 ¶23).
+        ``None`` → DSBC mode (no threshold; take the best candidate found
+        in the scan). Otherwise must be > 0; a value above 1 warns, since
+        distances are normally at most 1 and the first candidate scanned is
+        then accepted. Default: ``None``.
+    rotation : :class:`float` or array-like or callable, optional
+        Geometric anisotropy: rotation angles (in radians) describing how
+        simulated patterns are oriented relative to the TI. At node ``x``,
+        the pattern orientation is ``θ(x)``; the engine applies the inverse
+        rotation to lags. Accepted forms: scalar angle, ``(n_comp,)`` vector
+        of angles, materialized array, or callable ``f(x, [y, z, …])``.
+        On a 3D grid a single value at each node is broadcast to all three
+        angles. Use explicit components to set only the x-y angle. A
+        stationary scalar still specifies the first angle only.
+        Must be ``None`` on 1-D TI. Default: ``None`` (stationary identity).
+
+        **Convention:** angles and scales act on *index* lags (not coordinate
+        lags).
+    scale : :class:`float` or array-like or callable, optional
+        Dilation scales: stretch factors describing how simulated patterns
+        scale relative to the TI. At node ``x``, patterns scale by ``s(x)``.
+        Accepted forms: scalar, ``(n_comp,)`` vector, materialized array,
+        or callable ``f(x, [y, z, …])``. All values must be strictly positive.
+        No axis-0 pin; all dimensions are stretched equally if scalar.
+        Default: ``None`` (no dilation).
+    zones : :class:`list` of :any:`Zone`, optional
+        Zonation regions for non-stationary simulation. Each zone TI must
+        have the same ``ndim``, variable names, and categorical kind per
+        variable as the primary TI. Default: ``None`` (single-TI simulation;
+        the :attr:`zones` property then returns ``[]``).
+
+        A zone contributes **only** its data, shape and continuous range
+        (``d_max``). Every other per-variable setting — ``distance``,
+        ``weight``, ``n_neighbors``, ``max_radius``, ``penalty_matrix``,
+        ``distance_power``, ``cond_weight`` — comes from the primary TI (or,
+        in post-processing passes, from its overrides), so setting them on a
+        zone TI has no effect.
+    post_processing : :any:`PostProcessing` or None, optional
+        Post-processing passes (Meerschman2013 §4) run after the main pass;
+        see :class:`PostProcessing` for the passes, effort factor, visit
+        order, per-variable overrides and node mask. Meerschman2013 §7
+        advises at least one pass for categorical simulations. ``None``
+        (default) disables post-processing. The overrides are checked
+        against the TI when the model is built or changed.
     scan_path : :class:`str`, optional
-        TI scan order at each node: ``"sequential"`` (default) — a wrap-around
-        walk from a random start — or ``"random"`` — ``scan_fraction``'s worth
-        of distinct window cells in a node-local random order. Both are
-        reproducible and thread-count independent. Default: ``"sequential"``.
-    zones : :class:`list` of :any:`Zone` or None, optional
-        Region-bound training images (Mariethoz2010 para [40]): nodes inside a
-        zone's region scan that zone's TI instead of the primary one, while the
-        data event still spans all simulation-grid neighbours. Every zone TI
-        must share the primary TI's variable set and kinds. ``None`` → no zones.
-        Default: ``None``.
-    post_processing : :any:`PostProcessing` or int, optional
-        Configuration or number of cleanup passes (Meerschman et al. 2013, Sect. 4): each
-        re-simulates already-simulated nodes against a fully informed
-        neighbourhood *after* the main path, to reduce noise. This is the
-        repeated-sweep cleanup of Meerschman 2013, not Mariethoz 2010 §7
-        recursive syn-processing (which repairs neighbourhoods during the
-        simulation). ``0`` → no cleanup. Default: ``0``.
-    post_processing_factor : :class:`float`, optional
-        Divides ``scan_fraction`` and ``n_neighbors`` for the cleanup passes
-        (``> 1`` cheaper, ``< 1`` more thorough). Must be finite and > 0.
-        Counts round to nearest (ties to even), floored at one; requested
-        variation counts must remain at least two. Actual common support may
-        contain one point. Candidate budgets remain capped by the valid window.
-        Default: ``1.0``.
-    post_processing_path : :class:`str`, array-like, or None, optional
-        Cleanup visit order: ``None`` → inherit the main-path mode; ``"same"``
-        → reuse the main path (filtered to eligible nodes); ``"random"`` /
-        ``"sequential"``; or an explicit ``(N, dim)`` array. Default: ``None``.
-    post_processing_variables : :class:`list` of :any:`Variable` or None, optional
-        Per-variable search-setting overrides for the cleanup passes, built with
-        ``ti.variable(name).replace(...)`` (data/kind must match the primary).
-        ``None`` → inherit the primary settings. Default: ``None``.
-    post_processing_mask : :class:`numpy.ndarray` of bool or None, optional
-        Which simulation-grid nodes are eligible for cleanup update (shape
-        checked at call time). ``None`` → all simulated nodes. Default: ``None``.
-    active_mask : numpy.ndarray of bool or None, optional
-        True cells are eligible for simulation and may contribute to neighbor
-        events. False cells remain NaN and are excluded as targets and
-        neighbors; hard conditions on them are rejected. Shape must equal the
-        simulation grid. ``None`` keeps the full rectangular workload.
-    rotation : scalar, array-like, or callable, optional
-        Grid-independent non-stationary rotation spec (radians, GSTools
-        Tait-Bryan ordering;
-        ``no_of_angles(dim)`` components). Resolved per node at call time by
-        :func:`gstools.mps.nonstationary.resolve_spec`. Undefined in 1-D.
-        ``None`` → no rotation. Default: ``None``.
-    scale : scalar, array-like, or callable, optional
-        Grid-independent non-stationary scale spec (``dim`` components; a
-        scalar dilates all axes). Positive dimensionless SG-to-TI lag factors;
-        offsets/radii use grid-index units, not physical coordinate spacing.
-        Resolved per node
-        at call time. ``None`` → no scaling. Default: ``None``.
+        TI window scan order per node. ``"sequential"``: contiguous walk from
+        a random start (Mariethoz2010 ¶19). ``"random"``: the same number of
+        distinct cells in random order (Juda2022 §2; DeeSse, Straubhaar2020
+        §2.1), which removes the contiguous run's spatial bias when
+        ``scan_fraction < 1``. In DSBC mode ties between equally good
+        candidates go to the first one in scan order, which is uniformly
+        random among them only for ``"random"``. Default: ``"sequential"``.
+
+    boundary : str, optional
+        Strict or partial training-image window handling.
+    active_mask : array of bool, optional
+        Active simulation cells. Its shape is checked against the grid.
+
+    Raises
+    ------
+    TypeError
+        If ``ti`` is not a :class:`TrainingImage`, ``post_processing`` is not
+        a :class:`PostProcessing` or ``None``, or ``zones`` holds a non-:class:`Zone`.
+    ValueError
+        If ``scan_fraction`` is outside (0, 1], ``threshold`` is not > 0,
+        ``scan_path`` is unknown, ``rotation`` is given for a
+        1-D TI or has non-finite values, ``scale`` is not finite and positive,
+        a zone TI differs from the primary TI in dimension, variable names or
+        categorical kind, or a post-processing override is invalid (unknown
+        variable, invalid value, mixed weights, or fewer than 2 neighbours
+        for a ``"variation"`` variable after dividing by ``factor``). Setting
+        an attribute later raises the same errors and leaves the model
+        unchanged.
+
+    Warns
+    -----
+    UserWarning
+        If ``threshold`` is above 1, or a pass would scan fewer than 2 TI
+        candidates per node.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import gstools as gs
+    >>> ti = gs.mps.TrainingImage(np.indices((20, 20)).sum(axis=0) % 3.0)
+    >>> model = gs.mps.MPSModel(ti, scan_fraction=0.5, threshold=0.05)
+    >>> model.scan_fraction
+    0.5
+    >>> model.post_processing = gs.mps.PostProcessing(1)
+    >>> model.post_processing.passes
+    1
     """
 
     def __init__(
         self,
         ti,
+        *,
         scan_fraction=1.0,
-        threshold=0.0,
-        boundary="strict",
-        scan_path="sequential",
+        threshold=None,
         rotation=None,
         scale=None,
         zones=None,
-        post_processing=0,
-        post_processing_factor=1.0,
-        post_processing_path=None,
-        post_processing_variables=None,
-        post_processing_mask=None,
+        post_processing=None,
+        scan_path="sequential",
+        boundary="strict",
         active_mask=None,
     ):
-        if not isinstance(ti, TrainingImage):
-            raise TypeError(
-                f"MPSModel: ti must be a TrainingImage, got {type(ti)!r}"
-            )
-        self._ti = ti
-        self._active_mask = _validate_active_mask(active_mask)
+        ti = _validate_ti(ti)
         self._scan_fraction = _validate_scan_fraction(scan_fraction)
         self._threshold = _validate_threshold(threshold)
-        self._boundary = _validate_boundary(boundary)
+        self._rotation = _validate_rotation(rotation, ti.ndim)
+        self._scale = _validate_scale(scale, ti.ndim)
         self._scan_path = _validate_scan_path(scan_path)
-        dim = len(ti.shape)
-        self._rotation = _validate_rotation(rotation, dim)
-        self._scale = _validate_scale(scale, dim)
-        self._zones = _validate_zones(zones, ti)
-        if isinstance(post_processing, PostProcessing):
-            if (
-                post_processing_factor != 1.0
-                or post_processing_path is not None
-                or post_processing_variables is not None
-                or post_processing_mask is not None
-            ):
-                raise ValueError(
-                    "Use the PostProcessing object or individual cleanup settings."
+        self.boundary = boundary
+        self.active_mask = active_mask
+        self._update(
+            ti=ti,
+            zones=zones,
+            post_processing=_validate_post_processing(post_processing),
+        )
+        self._warn_tiny_scan()
+
+    def _check_consistency(self, **candidate):
+        """Check ``candidate`` (any of ``ti``, ``zones``, ``post_processing``) against the rest.
+
+        Returns the :class:`_Resolved` of the combination; raises, without
+        changing the model, if the combination is invalid.
+        """
+
+        def pick(name):
+            return (
+                candidate[name]
+                if name in candidate
+                else getattr(self, f"_{name}")
+            )
+
+        ti = pick("ti")
+        zones = _validate_zones(pick("zones"), ti)
+        post = pick("post_processing")
+        return _Resolved(zones, *_resolve_post(ti, zones, post))
+
+    def _update(self, **candidate):
+        """Assign ``candidate`` (and the resolved zones and post-pass TI) only if consistent."""
+        resolved = self._check_consistency(**candidate)
+        for name, value in candidate.items():
+            setattr(self, f"_{name}", value)
+        self._zones = resolved.zones
+        self._resolved = resolved
+
+    def _warn_tiny_scan(self):
+        """Warn when a pass scans fewer than 2 TI candidates per node."""
+        tis = [self._ti] + [z.ti for z in self._zones]
+        n_min = min(int(np.prod(t.shape)) for t in tis)
+        fractions = [self._scan_fraction]
+        if self._post_processing is not None:
+            fractions.append(
+                self._scan_fraction / self._post_processing.factor
+            )
+        for frac in fractions:
+            if int(frac * n_min) < 2:
+                warnings.warn(
+                    "MPSModel: fewer than 2 TI candidates per node: no pattern "
+                    f"matching (effective scan fraction {frac:g}, smallest TI "
+                    f"size {n_min}).",
+                    UserWarning,
+                    stacklevel=3,
                 )
-            self.post_processing = post_processing
-            return
-        self._post_processing = _validate_post_processing(post_processing)
-        self._post_processing_factor = _validate_post_processing_factor(
-            post_processing_factor
-        )
-        self._post_processing_path = _validate_post_processing_path(
-            post_processing_path
-        )
-        self._post_processing_variables = _validate_post_processing_variables(
-            post_processing_variables, ti, self._zones
-        )
-        self._post_processing_mask = _validate_post_processing_mask(
-            post_processing_mask
-        )
-        # Early failure for an impossible post-pass effort (variation < 2).
-        _validate_post_pass_effort(
-            ti,
-            self._post_processing,
-            self._post_processing_factor,
-            self._post_processing_variables,
-        )
+                return
 
     @property
     def ti(self):
         """:any:`TrainingImage`: The training image."""
         return self._ti
+
+    @ti.setter
+    def ti(self, value):
+        value = _validate_ti(value)
+        _validate_rotation(self._rotation, value.ndim)
+        _validate_scale(self._scale, value.ndim)
+        self._update(ti=value)
+        self._warn_tiny_scan()
 
     @property
     def scan_fraction(self):
@@ -496,18 +466,57 @@ class MPSModel:
     @scan_fraction.setter
     def scan_fraction(self, value):
         self._scan_fraction = _validate_scan_fraction(value)
+        self._warn_tiny_scan()
 
     @property
     def threshold(self):
-        """float: Zero/None selects the best visited candidate; positive values
-        accept the first distance strictly below the threshold. Scan budget
-        limits the examined candidates; exact-zero matches may stop early.
-        """
+        """:class:`float` or None: Distance threshold for early acceptance; ``None`` is DSBC mode."""
         return self._threshold
 
     @threshold.setter
     def threshold(self, value):
         self._threshold = _validate_threshold(value)
+
+    @property
+    def post_processing(self):
+        """:any:`PostProcessing` or None: Post-processing passes; ``None`` = off."""
+        return self._post_processing
+
+    @post_processing.setter
+    def post_processing(self, value):
+        self._update(post_processing=_validate_post_processing(value))
+        self._warn_tiny_scan()
+
+    @property
+    def scan_path(self):
+        """:class:`str`: TI window scan order — ``"sequential"`` or ``"random"``."""
+        return self._scan_path
+
+    @scan_path.setter
+    def scan_path(self, value):
+        self._scan_path = _validate_scan_path(value)
+
+    @property
+    def rotation(self):
+        """Rotation spec as given (scalar, vector, array or callable); ``None`` → stationary identity.
+
+        It is resolved against the simulation grid when :class:`DirectSampling`
+        is called.
+        """
+        return self._rotation
+
+    @rotation.setter
+    def rotation(self, value):
+        self._rotation = _validate_rotation(value, self._ti.ndim)
+
+    @property
+    def scale(self):
+        """Scale spec (scalar, vector, array, or callable); ``None`` → no dilation."""
+        return self._scale
+
+    @scale.setter
+    def scale(self, value):
+        self._scale = _validate_scale(value, self._ti.ndim)
 
     @property
     def boundary(self):
@@ -533,165 +542,33 @@ class MPSModel:
         self._active_mask = _validate_active_mask(value)
 
     @property
-    def rotation(self):
-        """scalar, array-like, callable, or None: non-stationary rotation spec."""
-        return self._rotation
-
-    @rotation.setter
-    def rotation(self, value):
-        self._rotation = _validate_rotation(value, len(self._ti.shape))
-
-    @property
-    def scale(self):
-        """scalar, array-like, callable, or None: non-stationary scale spec."""
-        return self._scale
-
-    @scale.setter
-    def scale(self, value):
-        self._scale = _validate_scale(value, len(self._ti.shape))
-
-    @property
-    def scan_path(self):
-        """:class:`str`: TI scan order per node, ``"sequential"`` or ``"random"``."""
-        return self._scan_path
-
-    @scan_path.setter
-    def scan_path(self, value):
-        self._scan_path = _validate_scan_path(value)
-
-    @property
     def zones(self):
-        """:class:`list` of :any:`Zone`: Zone TIs scanned inside their regions (``[]`` if none)."""
+        """:class:`list` of :any:`Zone`: zonation regions (empty → single-TI simulation)."""
         return list(self._zones)
 
     @zones.setter
     def zones(self, value):
-        new_zones = _validate_zones(value, self._ti)
-        # DS14: a later assignment must honour the same cleanup-override
-        # penalty-code invariant the constructor enforces, so re-screen the new
-        # zones against the resolved post-processing overrides. A rejected
-        # assignment leaves the previous configuration untouched.
-        _validate_post_processing_variables(
-            self._post_processing_variables, self._ti, new_zones
-        )
-        self._zones = new_zones
-
-    @property
-    def post_processing(self):
-        """:class:`int`: Number of cleanup (post-processing) passes (``0`` → none)."""
-        return self._post_processing
-
-    @post_processing.setter
-    def post_processing(self, value):
-        if isinstance(value, PostProcessing):
-            passes = exact_count(
-                value.passes, minimum=1, context="PostProcessing.passes"
-            )
-            factor = _validate_post_processing_factor(value.factor)
-            path = deepcopy(_validate_post_processing_path(value.path))
-            mask = deepcopy(_validate_post_processing_mask(value.mask))
-            variables = _validate_post_processing_variables(
-                value._variables(self._ti), self._ti, self._zones
-            )
-            _validate_post_pass_effort(self._ti, passes, factor, variables)
-            self._post_processing = passes
-            self._post_processing_factor = factor
-            self._post_processing_path = path
-            self._post_processing_variables = variables
-            self._post_processing_mask = mask
-            return
-        new_value = _validate_post_processing(value)
-        _validate_post_pass_effort(
-            self._ti,
-            new_value,
-            self._post_processing_factor,
-            self._post_processing_variables,
-        )
-        self._post_processing = new_value
-
-    @property
-    def post_processing_factor(self):
-        """:class:`float`: Divisor for cleanup ``scan_fraction``/``n_neighbors`` effort."""
-        return self._post_processing_factor
-
-    @post_processing_factor.setter
-    def post_processing_factor(self, value):
-        new_value = _validate_post_processing_factor(value)
-        _validate_post_pass_effort(
-            self._ti,
-            self._post_processing,
-            new_value,
-            self._post_processing_variables,
-        )
-        self._post_processing_factor = new_value
-
-    @property
-    def post_processing_path(self):
-        """:class:`str`, array, or None: Cleanup visit order (``None`` → inherit main path)."""
-        return self._post_processing_path
-
-    @post_processing_path.setter
-    def post_processing_path(self, value):
-        self._post_processing_path = _validate_post_processing_path(value)
-
-    @property
-    def post_processing_variables(self):
-        """:class:`list` of :any:`Variable`: Per-variable cleanup overrides (``[]`` if none)."""
-        return list(self._post_processing_variables)
-
-    @post_processing_variables.setter
-    def post_processing_variables(self, value):
-        new_variables = _validate_post_processing_variables(
-            value, self._ti, self._zones
-        )
-        _validate_post_pass_effort(
-            self._ti,
-            self._post_processing,
-            self._post_processing_factor,
-            new_variables,
-        )
-        self._post_processing_variables = new_variables
-
-    @property
-    def post_processing_mask(self):
-        """:class:`numpy.ndarray` of bool or None: Which nodes are eligible for cleanup."""
-        return self._post_processing_mask
-
-    @post_processing_mask.setter
-    def post_processing_mask(self, value):
-        self._post_processing_mask = _validate_post_processing_mask(value)
+        self._update(zones=value)
+        self._warn_tiny_scan()
 
     def __repr__(self):
         args = [repr(self._ti)]
         defaults = dict(
             scan_fraction=1.0,
-            threshold=0.0,
-            boundary="strict",
+            threshold=None,
             scan_path="sequential",
-            post_processing=0,
-            post_processing_factor=1.0,
+            boundary="strict",
         )
         for name, default in defaults.items():
             val = getattr(self, f"_{name}")
             if val != default:
                 args.append(f"{name}={val!r}")
-        # Cleanup path/overrides/mask and the nonstationary maps can make two
-        # materially different models look identical (audit DS16); show concise
-        # non-default markers without dumping full arrays.
-        if self._post_processing_path is not None:
-            args.append(f"post_processing_path={self._post_processing_path!r}")
-        if self._post_processing_variables:
-            args.append(
-                f"post_processing_variables=<{len(self._post_processing_variables)}>"
-            )
-        if self._active_mask is not None:
-            args.append("active_mask=<set>")
-        if self._post_processing_mask is not None:
-            args.append("post_processing_mask=<set>")
-        if self._zones:
-            args.append(f"zones=<{len(self._zones)}>")
         if self._rotation is not None:
-            args.append("rotation=<set>")
+            args.append(f"rotation={_spec_repr(self._rotation)}")
         if self._scale is not None:
-            args.append("scale=<set>")
+            args.append(f"scale={_spec_repr(self._scale)}")
+        if self._zones:
+            args.append(f"zones=[{len(self._zones)} zone(s)]")
+        if self._post_processing is not None:
+            args.append(f"post_processing={self._post_processing!r}")
         return f"MPSModel({', '.join(args)})"

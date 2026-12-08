@@ -16,6 +16,6 @@ See ../input/LICENSE.txt for source data and third-party notices.
   The two bundled arrays match the numerical inputs used for these previews.
 * multivariate_context_channels.png uses synthetic documentation input.
 * roussillon_hess_small_*.png illustrate the reduced Roussillon workflow.
-  See 14_roussillon_hess_reproduction.py for study and data attribution.
+  See 15_roussillon_hess_reproduction.py for study and data attribution.
 * herten_nonstationary.png uses the Herten S1 section (CC BY 3.0 Unported).
   See ../input/HERTEN-CC-BY-3.0.txt for attribution.

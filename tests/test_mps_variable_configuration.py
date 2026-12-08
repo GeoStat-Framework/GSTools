@@ -43,7 +43,7 @@ def test_training_image_sugar_forwards_distance_power_and_cond_weight():
 
 # --- TI rejects distance_power/cond_weight when given Variable(s) ---
 def test_training_image_rejects_per_run_settings_with_variable_list():
-    with pytest.raises(ValueError, match="distance_power/cond_weight"):
+    with pytest.raises(ValueError, match="array-input sugar"):
         gs.mps.TrainingImage(
             [Variable("a", np.zeros((4, 4))), Variable("b", np.zeros((4, 4)))],
             cond_weight=2.0,
@@ -51,7 +51,7 @@ def test_training_image_rejects_per_run_settings_with_variable_list():
 
 
 def test_training_image_rejects_per_run_settings_with_single_variable():
-    with pytest.raises(ValueError, match="distance_power/cond_weight"):
+    with pytest.raises(ValueError, match="array-input sugar"):
         gs.mps.TrainingImage(
             Variable("a", np.zeros((4, 4))), distance_power=1.0
         )
@@ -107,7 +107,7 @@ def test_non_uniform_distance_power_changes_output():
 
     uniform = run(0.0)
     nonuniform = run(4.0)
-    assert not np.array_equal(uniform["a"], nonuniform["a"]), (
+    assert not np.array_equal(uniform[0], nonuniform[0]), (
         "per-variable distance_power had no effect on the field"
     )
 
@@ -146,7 +146,7 @@ def test_non_uniform_cond_weight_changes_output():
         )
         return ds(pos, seed=5)
 
-    assert not np.array_equal(run(1.0)["a"], run(8.0)["a"]), (
+    assert not np.array_equal(run(1.0)[0], run(8.0)[0]), (
         "per-variable cond_weight had no effect on the field"
     )
 
@@ -374,5 +374,5 @@ def test_multivariate_penalty_on_one_variable_runs():
     out = gs.mps.DirectSampling(gs.mps.MPSModel(ti, scan_fraction=0.3))(
         [np.arange(8, dtype=float)] * 2, seed=0
     )
-    assert np.all(np.isin(out["facies"], [0.0, 1.0, 2.0]))
-    assert np.all(np.isfinite(out["cont"]))
+    assert np.all(np.isin(out[0], [0.0, 1.0, 2.0]))
+    assert np.all(np.isfinite(out[1]))

@@ -5,7 +5,14 @@ import importlib
 import numpy as np
 import pytest
 
-from gstools.mps import DirectSampling, MPSModel, TrainingImage, Variable, Zone
+from gstools.mps import (
+    DirectSampling,
+    MPSModel,
+    PostProcessing,
+    TrainingImage,
+    Variable,
+    Zone,
+)
 from gstools.random.rng import RNG
 from gstools.random.tools import MasterRNG
 
@@ -21,6 +28,7 @@ def capture_controls(monkeypatch):
     captured = []
 
     def simulate(model, sim_shape, rng_path, rng_nodes, **kwargs):
+        rng_path, rng_nodes = kwargs["control_streams"]()
         captured.append(
             (
                 rng_path.uniform(size=32),
@@ -148,8 +156,9 @@ def test_seeded_raw_fields_reproduce_with_cleanup_and_threads(
 ):
     model = _model(
         scan_path=scan_path,
-        post_processing=cleanup,
-        post_processing_path="random",
+        post_processing=PostProcessing(cleanup, path="random")
+        if cleanup
+        else None,
     )
     where = np.zeros((24, 24), dtype=bool)
     where[12:] = True
@@ -176,9 +185,9 @@ def test_seeded_raw_fields_reproduce_with_cleanup_and_threads(
     assert outputs[0][0, 0] == 1
 
 
-def test_omitted_cleanup_matches_explicit_zero_and_draw_state():
+def test_omitted_cleanup_matches_explicit_none_and_draw_state():
     one = DirectSampling(_model(), seed=7)
-    two = DirectSampling(_model(post_processing=0), seed=7)
+    two = DirectSampling(_model(post_processing=None), seed=7)
     np.testing.assert_array_equal(
         one([np.arange(8)] * 2, post_process=False),
         two([np.arange(8)] * 2, post_process=False),
@@ -195,10 +204,9 @@ def test_mutated_cleanup_penalty_rechecked_before_rng(code):
     model = MPSModel(ti)
     ds = DirectSampling(model, seed=7)
     ds.set_condition([[0], [0]], [code])
-    model.post_processing_variables = [
-        ti.variables[0].replace(penalty_matrix=[[0, 1], [1, 0]])
-    ]
-    model.post_processing = 1
+    model.post_processing = PostProcessing(
+        1, overrides={"field": {"penalty_matrix": [[0, 1], [1, 0]]}}
+    )
     state = ds.rng._master_rng
     original = ds._cond_val.copy()
     with pytest.raises(ValueError, match="conditioning code"):
@@ -206,7 +214,7 @@ def test_mutated_cleanup_penalty_rechecked_before_rng(code):
     assert ds.rng._master_rng is state
     assert state._ss.n_children_spawned == 0
     np.testing.assert_array_equal(ds._cond_val, original)
-    model.post_processing = 0
+    model.post_processing = None
     field = ds(post_process=False)
     assert field[0, 0] == code
 
@@ -217,17 +225,16 @@ def test_mutated_cleanup_penalty_multivariate_missingness():
     model = MPSModel(ti)
     ds = DirectSampling(model, seed=7)
     ds.set_condition([[0, 1], [0, 1]], {"a": [2, np.nan], "b": [np.nan, 1]})
-    model.post_processing_variables = [
-        ti.variable("a").replace(penalty_matrix=[[0, 1], [1, 0]])
-    ]
-    model.post_processing = 1
+    model.post_processing = PostProcessing(
+        1, overrides={"a": {"penalty_matrix": [[0, 1], [1, 0]]}}
+    )
     with pytest.raises(ValueError, match="conditioning code"):
         ds([np.arange(4)] * 2)
     assert ds.rng._master_rng._ss.n_children_spawned == 0
     ds.set_condition([[0, 1], [0, 1]], {"a": [1, np.nan], "b": [np.nan, 1]})
     result = ds(post_process=False)
-    assert result["a"][0, 0] == 1
-    assert result["b"][1, 1] == 1
+    assert result[0][0, 0] == 1
+    assert result[1][1, 1] == 1
 
 
 def test_parallel_seed_contract_zones_mask_partial_conditioning(monkeypatch):
@@ -256,9 +263,7 @@ def test_parallel_seed_contract_zones_mask_partial_conditioning(monkeypatch):
     model = MPSModel(
         ti,
         zones=[Zone(ti, zone)],
-        post_processing=1,
-        post_processing_mask=mask,
-        post_processing_path="random",
+        post_processing=PostProcessing(1, mask=mask, path="random"),
     )
     ds = DirectSampling(model)
     ds.set_condition(
@@ -276,10 +281,10 @@ def test_parallel_seed_contract_zones_mask_partial_conditioning(monkeypatch):
         )
         for threads in [1, 4]
     ]
-    for name in outputs[0]:
-        np.testing.assert_array_equal(outputs[0][name], outputs[1][name])
-    assert outputs[0]["facies"][0, 0] == 1
-    assert outputs[0]["value"][1, 1] == 2
+    for first, second in zip(*outputs):
+        np.testing.assert_array_equal(first, second)
+    assert outputs[0][0][0, 0] == 1
+    assert outputs[0][1][1, 1] == 2
     assert main == [1, 4]
     assert cleanup == [1, 4]
 
@@ -329,13 +334,13 @@ def test_index_space_warning(axes, message):
 @pytest.mark.parametrize("value", [-1, 1.25, np.inf, "7", [7], 1 + 0j])
 def test_seed_controls_validate_before_acquiring_rng(value):
     model = _model()
-    with pytest.raises(ValueError, match="seed"):
+    with pytest.raises((TypeError, ValueError), match="seed"):
         DirectSampling(model, seed=value)
     ds = DirectSampling(model, seed=7)
     control = DirectSampling(model, seed=7)
     pos = [np.arange(4)] * 2
     for role in ("seed", "path_seed", "node_seed"):
-        with pytest.raises(ValueError, match=role):
+        with pytest.raises((TypeError, ValueError), match=role):
             ds(pos, **{"seed": 99, role: value}, store=False)
     np.testing.assert_array_equal(
         ds(pos, store=False), control(pos, store=False)

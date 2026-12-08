@@ -94,7 +94,7 @@ template = "__version__ = '{version}'"
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src", "/tests", "/scripts",
+    "/src", "/tests", "/scripts", "/benchmarks",
     "/AUTHORS.md", "/CONTRIBUTING.md", "/CHANGELOG.md",
     "/examples/13_mps/*.py", "/examples/13_mps/README.rst",
     "/examples/13_mps/input/*.npz", "/examples/13_mps/input/*.txt",

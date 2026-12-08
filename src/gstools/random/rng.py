@@ -29,9 +29,9 @@ class RNG:
         The seed of the master RNG, if ``None``,
         a random seed is used. Default: ``None``
     seed_sequence : :class:`bool`, optional
-        Derive streams by spawning :class:`numpy.random.SeedSequence` objects
-        and initializing MT19937 from each child. The default ``False`` keeps
-        the legacy integer-seed streams used by existing GSTools features.
+        Seed the streams from :class:`numpy.random.SeedSequence` (128 bit)
+        instead of a 16-bit integer, so that distinct seeds do not collide.
+        Default: ``False``
     """
 
     def __init__(self, seed=None, seed_sequence=False):

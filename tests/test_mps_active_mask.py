@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from gstools.mps import DirectSampling, MPSModel, TrainingImage, Variable, Zone
+from gstools.mps import (
+    DirectSampling,
+    MPSModel,
+    PostProcessing,
+    TrainingImage,
+    Variable,
+    Zone,
+)
 from gstools.mps import simulate as engine
 
 
@@ -26,7 +33,7 @@ def simulate(
             threshold=0.05,
             scan_fraction=0.3,
             active_mask=mask,
-            post_processing=cleanup,
+            post_processing=PostProcessing(cleanup) if cleanup else None,
             rotation=rotation,
             zones=zones,
         ),
@@ -58,7 +65,10 @@ def test_all_true_mask_is_exactly_legacy(cleanup):
     a = simulate(mask, 4, cleanup)
     ds = DirectSampling(
         MPSModel(
-            ti(), threshold=0.05, scan_fraction=0.3, post_processing=cleanup
+            ti(),
+            threshold=0.05,
+            scan_fraction=0.3,
+            post_processing=PostProcessing(cleanup) if cleanup else None,
         ),
         seed=182,
     )
@@ -128,7 +138,7 @@ def test_multivariate_partial_conditions_zones_and_rotation(monkeypatch):
         active_mask=mask,
         rotation=0.15,
         zones=[Zone(image, zone_mask)],
-        post_processing=1,
+        post_processing=PostProcessing(1),
         scan_fraction=0.2,
     )
     ds = DirectSampling(model, seed=5)
@@ -150,10 +160,10 @@ def test_multivariate_partial_conditions_zones_and_rotation(monkeypatch):
     b = ds(
         [np.arange(24.0), np.arange(24.0)], num_threads=4, seed=5, store=False
     )
-    for name in a:
-        np.testing.assert_array_equal(a[name], b[name])
-        assert np.isnan(a[name][~mask]).all()
-    assert a["a"][2, 3] == 2
+    for first, second in zip(a, b):
+        np.testing.assert_array_equal(first, second)
+        assert np.isnan(first[~mask]).all()
+    assert a[0][2, 3] == 2
     assert main == cleanup == [1, 4]
 
 
@@ -200,7 +210,10 @@ def test_3d_mask_and_disconnected_islands():
     mask[:5, :5, :5] = True
     mask[7:, 7:, 7:] = True
     model = MPSModel(
-        image, active_mask=mask, post_processing=1, scan_fraction=0.2
+        image,
+        active_mask=mask,
+        post_processing=PostProcessing(1),
+        scan_fraction=0.2,
     )
     ds = DirectSampling(model, seed=31)
     a = ds([np.arange(12.0)] * 3, num_threads=1, seed=31, store=False)
@@ -229,7 +242,7 @@ def test_continuous_masked_cleanup_uses_parallel_workers(
         MPSModel(
             image,
             scan_fraction=0.35,
-            post_processing=1,
+            post_processing=PostProcessing(1),
             active_mask=mask,
         )
     )
@@ -269,9 +282,9 @@ def test_all_missing_conditions_outside_mask_are_ignored():
         [[0, 1], [0, 1]], {"a": [np.nan, 9.0], "b": [np.nan, np.nan]}
     )
     result = ds([np.arange(3)] * 2, seed=12, store=False)
-    assert all(np.isnan(field[0, 0]) for field in result.values())
-    assert result["a"][1, 1] == 9.0
-    assert np.isfinite(result["b"][1, 1])
+    assert all(np.isnan(field[0, 0]) for field in result)
+    assert result[0][1, 1] == 9.0
+    assert np.isfinite(result[1][1, 1])
     ds.set_condition([[0], [0]], {"a": [np.nan], "b": [9.0]})
     with pytest.raises(ValueError, match="outside active_mask"):
         ds([np.arange(3)] * 2, seed=12, store=False)

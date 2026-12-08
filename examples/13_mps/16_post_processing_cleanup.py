@@ -7,19 +7,19 @@ local artefacts: early nodes use a less-informed event than later nodes.
 
 **Post-processing** (Meerschman et al., 2013, Sect. 4) addresses this. After the
 main path completes, each cleanup pass re-opens every simulated node against a
-*fully informed* neighbourhood -- it now sees the values on *all* sides, not
+*fully informed* neighbourhood -- it sees the values on *all* sides, not
 only the ones drawn before it -- and re-draws it from the training image. Hard
 conditioning components are never changed in the raw DS field. Cleanup can
 change distributions and connectivity; it does not guarantee improvement of
 every statistic.
 
-Pass :any:`PostProcessing` to the model to configure the number of passes
-and optionally divide the per-pass neighbourhood and scan effort.
-The passes run in the Rust engine over a dependency DAG, so the result is
-bit-identical across thread counts within a fixed supported build and
-dependency environment. The cleanup mask restricts eligible nodes;
-partially conditioned components remain fixed. Effective cleanup variables
-inherit the primary settings unless explicitly overridden.
+Set it with :class:`MPSModel`'s ``post_processing=PostProcessing(passes, ...)``:
+``passes`` is the number of passes, ``factor`` divides the per-pass
+neighbourhood/scan effort, ``mask`` restricts eligible nodes (partially
+conditioned components remain fixed) and ``overrides`` changes per-variable
+settings for the passes only; everything else is inherited from the primary
+settings. The passes run over the same dependency DAG as the main pass, so
+the result is identical across thread counts.
 
 ``post_processing`` is separate from call-time ``post_process=False``: the
 latter disables the Field mean/normalizer/trend pipeline, not DS cleanup. A
@@ -36,7 +36,7 @@ import gstools as gs
 
 ###############################################################################
 # Load the Strebelle channel training image bundled next to this example
-# (see :ref:`the conditioning example <sphx_glr_examples_13_mps_02_conditional.py>` for the data
+# (see :ref:`the channel example <sphx_glr_examples_13_mps_04_channel_strebelle.py>` for the data
 # source and license).
 
 example_dir = (
@@ -53,11 +53,13 @@ grid = [np.arange(64, dtype=float), np.arange(64, dtype=float)]
 # cleanup passes. Only ``post_processing`` differs, so any change in the field
 # is the cleanup's doing.
 
-common = dict(scan_fraction=0.05, threshold=0.0)
-field_raw = gs.DirectSampling(gs.MPSModel(ti, **common))(grid, seed=20240520)
-field_clean = gs.DirectSampling(
-    gs.MPSModel(ti, post_processing=gs.mps.PostProcessing(3), **common)
+common = dict(scan_fraction=0.05, threshold=None)
+field_raw = gs.mps.DirectSampling(gs.mps.MPSModel(ti, **common))(grid, seed=20240520)
+field_clean = gs.mps.DirectSampling(
+    gs.mps.MPSModel(ti, post_processing=gs.mps.PostProcessing(3), **common)
 )(grid, seed=20240520)
+assert np.isin(field_raw, np.unique(ti_arr)).all()
+assert np.isin(field_clean, np.unique(ti_arr)).all()
 
 
 ###############################################################################
@@ -92,9 +94,8 @@ fig.tight_layout()
 
 ###############################################################################
 # Inspect both the visual change and the printed counts for these realizations.
-# A larger ``PostProcessing.factor`` divides the requested neighbor count
+# A larger ``factor`` divides the requested neighbor count
 # (rounded, minimum one; requested variation count at least two) and scan
 # fraction; the candidate budget remains capped by the valid window. Additional
 # passes can alter scientific statistics as well as isolated pixels.
-# ``post_processing=0`` (the default) is a true no-op, bit-for-bit identical to
-# omitting the parameter.
+# ``post_processing=None`` (the default) runs no cleanup.

@@ -17,10 +17,6 @@ from gstools.mps._core import mps_cleanup_pass as _mps_cleanup_pass_gsc
 from gstools.mps._core import mps_simulate as _mps_simulate_gsc
 from gstools.mps._validation import _validate_real_data
 from gstools.mps.neighbors import _lag_transform_matrix, _precompute_offsets
-from gstools.mps.training_image import (
-    _post_pass_n_neighbors,
-    _resolve_post_ti,
-)
 
 # Python precomputes optional per-node lag transform matrices before the
 # GIL-free Rust call.
@@ -157,6 +153,7 @@ class _DirectSamplingEngine:
         scale_map=None,
         path="random",
         zone_selector=None,
+        control_streams=None,
     ):
         training_image = model.ti
         self.training_image = training_image
@@ -181,7 +178,7 @@ class _DirectSamplingEngine:
         self.ti_shape = np.array(training_image.shape)
         self.sim_shape = sim_shape
         self.dim = len(sim_shape)
-        self.threshold = model.threshold
+        self.threshold = 0.0 if model.threshold is None else model.threshold
         self.scan_fraction = model.scan_fraction
         self.boundary = model.boundary
         self.random_scan = model.scan_path == "random"
@@ -260,12 +257,11 @@ class _DirectSamplingEngine:
         # Post-processing (Meerschman et al. 2013, Sect. 4): resolved once here.
         # The cleanup passes run after the main path through the Rust
         # ``mps_cleanup_pass`` engine (serial Gauss-Seidel reopen/resimulate).
-        self.post_processing = model.post_processing
-        self.post_processing_factor = model.post_processing_factor
-        post_processing_path = model.post_processing_path
-        post_processing_mask = model.post_processing_mask
-        self._rng_path = rng_path
-        self._rng_nodes = rng_nodes
+        post = model.post_processing
+        self.post_processing = 0 if post is None else post.passes
+        self.post_processing_factor = 1.0 if post is None else post.factor
+        post_processing_path = None if post is None else post.path
+        post_processing_mask = None if post is None else post.mask
         # None inherits the main-path mode (an explicit main-path array has no
         # meaning for a full-grid re-visit -> random); Me13 §4 does not
         # prescribe the post-pass order, so the explicit option is an extension.
@@ -276,13 +272,10 @@ class _DirectSamplingEngine:
                 else "random"
             )
         self._post_path = post_processing_path
-        # Post-pass TI: the primary's variables with any override's explicitly
-        # set search fields substituted in (data/kind preserved).
-        self._post_ti = _resolve_post_ti(
-            training_image, model.post_processing_variables
+        self._post_ti = (
+            training_image if post is None else model._resolved.post_ti
         )
-        if self.post_processing > 0:  # fail before the main pass, not after
-            _post_pass_n_neighbors(self._post_ti, self.post_processing_factor)
+        self._post_n_k = model._resolved.post_n_k
         self._post_max_radius_per_var = {
             v.name: v.max_radius for v in self._post_ti.variables
         }
@@ -329,11 +322,6 @@ class _DirectSamplingEngine:
             unknown |= np.isnan(self.sg[v])
         if self.active_mask is not None:
             unknown &= self.active_mask
-        self.path = _build_path(unknown, path, rng_path, sim_shape)
-        n_nodes = len(self.path)
-        self.u_start = rng_nodes.uniform(size=n_nodes)
-        self.u_fallback = rng_nodes.uniform(size=(n_nodes, self.dim))
-
         # A joint fallback draw must have all variables defined.
         if training_image.has_nan:
             finite_all = np.ones(self.ti_shape, dtype=bool)
@@ -358,6 +346,28 @@ class _DirectSamplingEngine:
         self.var_variation_p = {
             v.name: v.variation_p_norm for v in training_image.variables
         }
+
+        if not isinstance(self._post_path, str):
+            targets = (
+                unknown
+                if post_processing_mask is None
+                else (unknown & post_processing_mask)
+            )
+            if targets.any():
+                self._post_path = _build_path(
+                    targets, self._post_path, None, sim_shape
+                )
+        random_main = isinstance(path, str) and path == "random"
+        if not random_main:
+            self.path = _build_path(unknown, path, None, sim_shape)
+        if control_streams is not None:
+            rng_path, rng_nodes = control_streams()
+        self._rng_path, self._rng_nodes = rng_path, rng_nodes
+        if random_main:
+            self.path = _build_path(unknown, path, rng_path, sim_shape)
+        n_nodes = len(self.path)
+        self.u_start = rng_nodes.uniform(size=n_nodes)
+        self.u_fallback = rng_nodes.uniform(size=(n_nodes, self.dim))
 
     def _lag_matrices_for(self, path):
         """Per-node SG→TI transform matrices for ``path`` (empty if stationary)."""
@@ -840,7 +850,7 @@ class _DirectSamplingEngine:
         if not resim.any():
             return
         p_f = self.post_processing_factor
-        pass_n_k = _post_pass_n_neighbors(self._post_ti, p_f)
+        pass_n_k = self._post_n_k
         scan_frac = self.scan_fraction / p_f
         for _ in range(self.post_processing):
             if isinstance(self._post_path, str) and self._post_path == "same":
@@ -957,20 +967,49 @@ def ds_simulate(
     dict
         ``{variable: numpy.ndarray}`` — one simulated field per variable.
     """
+    from gstools.mps._validation import exact_count
     from gstools.mps.model import MPSModel
+    from gstools.mps.post_processing import PostProcessing
+    from gstools.mps.training_image import Variable
 
+    passes = exact_count(post_processing, minimum=0, context="post_processing")
+    overrides = {}
+    for var in (
+        () if post_processing_variables is None else post_processing_variables
+    ):
+        if not isinstance(var, Variable):
+            raise TypeError(
+                "post_processing_variables must contain Variable objects"
+            )
+        if var.name in overrides:
+            raise ValueError(f"duplicate cleanup override for {var.name!r}")
+        primary = training_image.variable(var.name)
+        if var.categorical != primary.categorical or (
+            var.data is not primary.data
+            and not np.array_equal(var.data, primary.data, equal_nan=True)
+        ):
+            raise ValueError(
+                f"cleanup override {var.name!r} must keep the primary Variable's "
+                "data and categorical kind"
+            )
+        overrides[var.name] = {
+            field: getattr(var, field) for field in var._explicit
+        }
+    post = PostProcessing(
+        max(1, passes),
+        factor=post_processing_factor,
+        path=post_processing_path,
+        overrides=overrides,
+        mask=post_processing_mask,
+    )
     model = MPSModel(
         training_image,
-        threshold=threshold,
+        threshold=None if threshold == 0 else threshold,
         scan_fraction=scan_fraction,
         boundary=boundary,
         scan_path=scan_path,
         zones=zones,
-        post_processing=post_processing,
-        post_processing_factor=post_processing_factor,
-        post_processing_path=post_processing_path,
-        post_processing_variables=post_processing_variables,
-        post_processing_mask=post_processing_mask,
+        post_processing=post if passes else None,
         active_mask=active_mask,
     )
     return _simulate_model(

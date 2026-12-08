@@ -29,17 +29,6 @@ Subpackages
 Classes
 =======
 
-Multiple Point Statistics
-^^^^^^^^^^^^^^^^^^^^^^^^^
-Classes for Multiple Point Statistics (MPS) simulations
-
-.. currentmodule:: gstools.mps
-
-.. autosummary::
-   DirectSampling
-   MPSModel
-   TrainingImage
-
 Kriging
 ^^^^^^^
 Swiss-Army-Knife for Kriging. For short cut classes see: :any:`gstools.krige`
@@ -284,9 +273,6 @@ __all__ += [
     "SRF",
     "CondSRF",
     "PGS",
-    "DirectSampling",
-    "MPSModel",
-    "TrainingImage",
     "rotated_main_axes",
     "generate_grid",
     "generate_st_grid",
@@ -302,16 +288,14 @@ __all__ += [
     "to_vtk_unstructured",
 ]
 
-# MPS (DirectSampling/MPSModel/TrainingImage and the `mps` submodule) requires
-# the Rust backend gstools_core. Import it lazily so plain ``import gstools`` and
-# the SRF/kriging paths keep working without the Rust core — the requirement
-# applies only when MPS is actually used.
-_MPS_LAZY = ("DirectSampling", "MPSModel", "TrainingImage")
+
+_MPS_ALIASES = ("DirectSampling", "MPSModel", "TrainingImage")
 
 
 def __getattr__(name):
-    if name == "mps" or name in _MPS_LAZY:
-        import gstools.mps as _mps
+    if name == "mps" or name in _MPS_ALIASES:
+        from importlib import import_module
 
-        return _mps if name == "mps" else getattr(_mps, name)
+        mps = import_module("gstools.mps")
+        return mps if name == "mps" else getattr(mps, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

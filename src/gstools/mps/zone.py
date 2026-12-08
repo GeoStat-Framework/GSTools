@@ -11,6 +11,7 @@ The following classes are provided
 
 import numpy as np
 
+from gstools.mps._validation import read_only_copy
 from gstools.mps.training_image import TrainingImage
 
 __all__ = ["Zone"]
@@ -71,7 +72,7 @@ class Zone:
                     "use e.g. where=(labels == k) — values are never "
                     "silently coerced."
                 )
-            self._where = arr
+            self._where = read_only_copy(arr)
         self._where_is_callable = callable(where)
 
     @property

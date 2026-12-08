@@ -128,7 +128,7 @@ n_neighbors = 32
 sg_size = 1000
 scan_fraction = 0.35
 simulation_seed = 1
-ti = gs.TrainingImage(ti_arr, categorical=True, n_neighbors=n_neighbors)
+ti = gs.mps.TrainingImage(ti_arr, categorical=True, n_neighbors=n_neighbors)
 
 ###############################################################################
 # **Build the nonstationary geometry.**
@@ -163,11 +163,11 @@ if generate_output:
     output_dir.mkdir(exist_ok=True)
     # Absolute per-axis scale: main axis 1.0, transversal axis the anis ratio.
     scale = np.stack([np.ones_like(anis), anis], axis=-1)
-    ds = gs.DirectSampling(
-        gs.MPSModel(
+    ds = gs.mps.DirectSampling(
+        gs.mps.MPSModel(
             ti,
             scan_fraction=scan_fraction,
-            threshold=0.0,
+            threshold=None,
             rotation=rotation,
             scale=scale,
         )
@@ -175,6 +175,7 @@ if generate_output:
 
     print(f"Simulating radial nonstationary field ({sg_size}x{sg_size})...")
     field = ds([xs, ys], seed=simulation_seed, num_threads=8, path="random")
+    assert np.isin(field, np.unique(ti_arr)).all()
 
     fig = plot_radial_result(ti_plot, rotation, anis, field)
     fig.savefig(output_path, dpi=180, bbox_inches="tight")

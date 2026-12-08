@@ -7,6 +7,9 @@ simulated with spatially varying rotation and anisotropy maps, so the local
 data-event geometry changes across the simulation grid while the training image
 itself stays fixed.
 
+Continue with :ref:`sphx_glr_examples_13_mps_07_herten_nonstationary.py`
+for a rotation-only comparison with several facies.
+
 .. note::
 
     This example reuses the bundled Strebelle TI stored in
@@ -68,11 +71,11 @@ anis = 0.8 + (gx / sg_size) * 0.4
 # nonuniform spacing does not change this into a physical-distance search.
 
 scale = np.stack([np.ones_like(anis), anis], axis=-1)
-ds = gs.DirectSampling(
-    gs.MPSModel(
+ds = gs.mps.DirectSampling(
+    gs.mps.MPSModel(
         ti,
         scan_fraction=0.1,
-        threshold=0.0,
+        threshold=None,
         rotation=rotation,
         scale=scale,
     )
@@ -80,6 +83,7 @@ ds = gs.DirectSampling(
 
 print("Simulating nonstationary field...")
 field = ds([xs, ys], seed=42)
+assert np.isin(field, np.unique(ti_arr)).all()
 
 ###############################################################################
 # Plot the original TI crop next to the nonstationary realization.

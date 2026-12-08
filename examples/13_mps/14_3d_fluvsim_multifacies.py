@@ -13,24 +13,21 @@ background facies dominates the TI. To keep the multi-facies structure visible,
 this example samples sparse hard data from a nearest-neighbor rescaling of the
 TI crop and conditions the Direct Sampling realization on those values.
 
-The bundled output was regenerated on a 64x64x48 grid with 1020 conditioning
+The bundled output was generated on a 64x64x48 grid with 1020 conditioning
 points, ``n_neighbors=100``, ``max_radius=20``, ``scan_fraction=0.5``,
-``threshold=0.0``, ``cond_weight=3``, seed 11, and four threads. The simulation
-took approximately **41 minutes on our machine with four threads** in the
-previous full regeneration. Runtime depends on the hardware and installed
-backend. Normal gallery execution displays the bundled precomputed figures.
+``threshold=None``, ``cond_weight=3``, seed 11, and four threads. Full opt-in
+regeneration is computationally expensive and strongly hardware-dependent.
+Normal gallery execution displays the bundled precomputed figures.
 You can reproduce the simulation and regenerate all four figures by running
-this command from the repository root in an environment with GSTools and its
-Rust backend installed:
+this command from the repository root in an environment with GSTools installed:
 
 .. code-block:: bash
 
     GSTOOLS_GENERATE_EXAMPLE_OUTPUT=1 PYTHONPATH=src \
-      python examples/13_mps/13_3d_fluvsim_multifacies.py
+      python examples/13_mps/14_3d_fluvsim_multifacies.py
 
 Regeneration writes the figures into ``examples/13_mps/output/``. The full
-settings are retained to preserve the five-facies structure; the faster tuning
-candidates distorted facies proportions and secondary-facies geometry.
+settings are retained to preserve the five-facies structure.
 
 .. note::
 
@@ -60,10 +57,8 @@ output_dir = example_dir / "output"
 output_paths = {
     "3d": output_dir / "three_dimensional_fluvsim_multifacies_3d.png",
     "slices": output_dir / "three_dimensional_fluvsim_multifacies_slices.png",
-    "proportions": output_dir
-    / "three_dimensional_fluvsim_multifacies_proportions.png",
-    "correlation": output_dir
-    / "three_dimensional_fluvsim_multifacies_two_point_correlation.png",
+    "proportions": output_dir / "three_dimensional_fluvsim_multifacies_proportions.png",
+    "correlation": output_dir / "three_dimensional_fluvsim_multifacies_two_point_correlation.png",
 }
 
 FACIES_COLORS = ["#d8c69f", "#1f78b4", "#74a661", "#b85c38", "#7b61a8"]
@@ -80,7 +75,7 @@ COND_COUNTS = {0: 200, 1: 320, 2: 200, 3: 200, 4: 100}
 N_NEIGHBORS = 100
 MAX_RADIUS = 20
 SCAN_FRACTION = 0.5
-THRESHOLD = 0.0
+THRESHOLD = None
 COND_WEIGHT = 3
 SEED = 11
 NUM_THREADS = 4
@@ -174,9 +169,7 @@ def center_slices(volume):
     ]
 
 
-def overlay_conditioning(
-    ax, cond_idx, cond_val, axis_name, slice_coord, window=1
-):
+def overlay_conditioning(ax, cond_idx, cond_val, axis_name, slice_coord, window=1):
     """Overlay conditioning points that lie near an orthogonal slice."""
     if cond_idx is None or cond_val is None:
         return
@@ -207,9 +200,7 @@ def overlay_conditioning(
 
 def plot_slices(row_axes, volume, prefix, cond_idx=None, cond_val=None):
     """Plot the three centre slices of a categorical volume."""
-    for ax, (slc, title, axis_name, slice_coord) in zip(
-        row_axes, center_slices(volume)
-    ):
+    for ax, (slc, title, axis_name, slice_coord) in zip(row_axes, center_slices(volume)):
         ax.imshow(
             slc,
             cmap=FACIES_CMAP,
@@ -219,9 +210,7 @@ def plot_slices(row_axes, volume, prefix, cond_idx=None, cond_val=None):
             vmax=4,
         )
         if cond_idx is not None:
-            overlay_conditioning(
-                ax, cond_idx, cond_val, axis_name, slice_coord
-            )
+            overlay_conditioning(ax, cond_idx, cond_val, axis_name, slice_coord)
             ax.set_title(f"{prefix} {title}; hard data +/-1 cell")
         else:
             ax.set_title(f"{prefix} {title}")
@@ -312,20 +301,19 @@ assert set(np.unique(ti_data)) == {0, 1, 2, 3, 4}
 # The five facies are unbalanced in the TI. Sparse hard data sampled from all
 # facies keeps the rare categories present in the realization while the MPS
 # data event still controls the connected 3D channel patterns.
-ti = gs.TrainingImage(
+ti = gs.mps.TrainingImage(
     ti_data,
     categorical=True,
     n_neighbors=N_NEIGHBORS,
     max_radius=MAX_RADIUS,
     cond_weight=COND_WEIGHT,
 )
-model = gs.MPSModel(
+model = gs.mps.MPSModel(
     ti,
     scan_fraction=SCAN_FRACTION,
     threshold=THRESHOLD,
-    boundary="partial",
 )
-ds = gs.DirectSampling(model)
+ds = gs.mps.DirectSampling(model)
 
 ###############################################################################
 # **Prepare sparse hard data.**
@@ -334,9 +322,7 @@ ds = gs.DirectSampling(model)
 # the TI crop. They keep rare facies visible and give the lower simulation
 # slices meaningful markers, similar to the validation-oriented figures used in
 # applied MPS papers.
-cond_idx, cond_val = sample_conditioning_from_ti(
-    ti_data, SIMULATION_SHAPE, seed=SEED
-)
+cond_idx, cond_val = sample_conditioning_from_ti(ti_data, SIMULATION_SHAPE, seed=SEED)
 ds.set_condition(
     [
         cond_idx[:, 0].astype(float),
@@ -378,7 +364,6 @@ if generate_output:
         field[cond_idx[:, 0], cond_idx[:, 1], cond_idx[:, 2]] == cond_val
     )
 
-
 ###############################################################################
 # **3D comparison.**
 #
@@ -406,7 +391,6 @@ def plot_3d_views(ti_data, field):
 if generate_output:
     save_figure(plot_3d_views(ti_data, field), output_paths["3d"])
 show_saved_figure(output_paths["3d"], width=10.5)
-
 
 ###############################################################################
 # **Orthogonal slices.**
@@ -440,7 +424,6 @@ if generate_output:
     )
 show_saved_figure(output_paths["slices"], width=10.5)
 
-
 ###############################################################################
 # **Facies proportions.**
 #
@@ -448,9 +431,7 @@ show_saved_figure(output_paths["slices"], width=10.5)
 # simulation keeps approximately the same facies mix as the training image.
 def plot_proportion_comparison(ti_data, field):
     """Compare facies proportions as stacked TI/simulation bars."""
-    proportions = np.vstack(
-        [facies_proportions(ti_data), facies_proportions(field)]
-    )
+    proportions = np.vstack([facies_proportions(ti_data), facies_proportions(field)])
     x = np.arange(2)
     bottoms = np.zeros(2)
     fig, ax = plt.subplots(figsize=(8.8, 5.2), constrained_layout=True)
@@ -495,11 +476,8 @@ def plot_proportion_comparison(ti_data, field):
 
 
 if generate_output:
-    save_figure(
-        plot_proportion_comparison(ti_data, field), output_paths["proportions"]
-    )
+    save_figure(plot_proportion_comparison(ti_data, field), output_paths["proportions"])
 show_saved_figure(output_paths["proportions"], width=8.8)
-
 
 ###############################################################################
 # **Two-point correlation.**
@@ -535,17 +513,13 @@ def plot_two_point_comparison(ti_data, field):
     ax.set_ylabel("S2(h) / S2(0)")
     ax.set_ylim(0, 1.05)
     ax.grid(color="0.88", linewidth=0.8)
-    ax.legend(
-        title="solid=simulation, dashed=TI", frameon=False, fontsize=10, ncol=2
-    )
+    ax.legend(title="solid=simulation, dashed=TI", frameon=False, fontsize=10, ncol=2)
     ax.tick_params(labelsize=9)
     return fig
 
 
 if generate_output:
-    save_figure(
-        plot_two_point_comparison(ti_data, field), output_paths["correlation"]
-    )
+    save_figure(plot_two_point_comparison(ti_data, field), output_paths["correlation"])
 show_saved_figure(output_paths["correlation"], width=9.5)
 
 ###############################################################################
@@ -554,5 +528,5 @@ show_saved_figure(output_paths["correlation"], width=9.5)
 # These four figures show the results of one Direct Sampling realization.
 # Normal gallery execution displays the saved PNGs; it does not run the 3D
 # simulation. Set ``GSTOOLS_GENERATE_EXAMPLE_OUTPUT=1`` to generate the field
-# and refresh all four figures. The previous run took about 41 minutes on our
-# machine with four threads.
+# and refresh all four figures; full regeneration is computationally expensive
+# and hardware-dependent.

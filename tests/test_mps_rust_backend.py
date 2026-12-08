@@ -136,7 +136,7 @@ def test_complete_engine_is_reproducible_across_threads(categorical, distance):
     ti = TrainingImage(
         data, categorical=categorical, distance=distance, n_neighbors=8
     )
-    model = MPSModel(ti, scan_fraction=0.3, threshold=0.0)
+    model = MPSModel(ti, scan_fraction=0.3, threshold=None)
 
     def run(threads):
         ds = DirectSampling(model, seed=42)
@@ -173,11 +173,11 @@ def test_multivariate_masked_conditions_and_threads():
         return ds(_positions((10, 10)), num_threads=threads, store=False)
 
     one, four = run(1), run(4)
-    for variable in ("clean", "masked"):
-        np.testing.assert_array_equal(one[variable], four[variable])
-        assert np.isfinite(one[variable]).all()
-    assert one["clean"][1, 2] == 1.0
-    assert one["masked"][4, 5] == 2.0
+    for first, second in zip(one, four):
+        np.testing.assert_array_equal(first, second)
+        assert np.isfinite(first).all()
+    assert one[0][1, 2] == 1.0
+    assert one[1][4, 5] == 2.0
 
 
 def test_nonstationary_explicit_path_uses_complete_engine(monkeypatch):

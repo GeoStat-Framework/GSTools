@@ -39,11 +39,11 @@ with np.load(example_dir / "input" / "strebelle_channel_ti.npz") as data:
 ti = gs.mps.TrainingImage(ti_arr, categorical=True, n_neighbors=16)
 grid = [np.arange(64, dtype=float), np.arange(64, dtype=float)]
 
-field_seq = gs.DirectSampling(
-    gs.MPSModel(ti, scan_fraction=0.1, threshold=0.0, scan_path="sequential")
+field_seq = gs.mps.DirectSampling(
+    gs.mps.MPSModel(ti, scan_fraction=0.1, threshold=None, scan_path="sequential")
 )(grid, seed=99)
-field_rnd = gs.DirectSampling(
-    gs.MPSModel(ti, scan_fraction=0.1, threshold=0.0, scan_path="random")
+field_rnd = gs.mps.DirectSampling(
+    gs.mps.MPSModel(ti, scan_fraction=0.1, threshold=None, scan_path="random")
 )(grid, seed=99)
 
 # Different candidate orders can select different anchors, but different fields
@@ -51,10 +51,12 @@ field_rnd = gs.DirectSampling(
 print("scan modes differ:", not np.array_equal(field_seq, field_rnd))
 
 # Each mode is reproducible on its own.
-field_rnd_again = gs.DirectSampling(
-    gs.MPSModel(ti, scan_fraction=0.1, threshold=0.0, scan_path="random")
+field_rnd_again = gs.mps.DirectSampling(
+    gs.mps.MPSModel(ti, scan_fraction=0.1, threshold=None, scan_path="random")
 )(grid, seed=99)
 assert np.array_equal(field_rnd, field_rnd_again)
+for _f in (field_seq, field_rnd):
+    assert np.isin(_f, np.unique(ti_arr)).all()
 
 ###############################################################################
 # Plot the two realizations side by side.

@@ -14,10 +14,10 @@ can see how it changes the result and runtime.
   budgets can examine more candidates and cost more.
 * ``threshold`` (``t``) — the acceptance mode:
 
-  - ``t = 0.0`` is **DSBC** (Direct Sampling Best Candidate, recommended): scan
+  - ``t = None`` is **DSBC** (Direct Sampling Best Candidate, recommended): scan
     the configured budget and keep the **best** selectable match visited
-    (an exact zero-distance match is accepted immediately). ``None`` is
-    equivalent; this is neither an exact-only nor necessarily a full-TI scan.
+    (an exact zero-distance match is accepted immediately); this is neither an
+    exact-only nor necessarily a full-TI scan.
   - ``t > 0`` is **DS greedy**: accept the **first** candidate whose distance is
     strictly below ``t``, or keep the best visited if none qualifies. It can
     stop earlier per node, but the result depends on a
@@ -64,8 +64,8 @@ def run(n_neighbors, scan_fraction, threshold):
     ti = gs.mps.TrainingImage(
         ti_arr, categorical=True, n_neighbors=n_neighbors
     )
-    ds = gs.DirectSampling(
-        gs.MPSModel(ti, scan_fraction=scan_fraction, threshold=threshold)
+    ds = gs.mps.DirectSampling(
+        gs.mps.MPSModel(ti, scan_fraction=scan_fraction, threshold=threshold)
     )
     start = time.perf_counter()
     field = ds(grid, seed=SEED, num_threads=4)
@@ -74,21 +74,21 @@ def run(n_neighbors, scan_fraction, threshold):
 
 ###############################################################################
 # Three one-at-a-time comparisons. Each row varies a single parameter around a
-# shared reference (``n=20``, ``f=0.2``, ``t=0.0`` / DSBC).
+# shared reference (``n=20``, ``f=0.2``, ``t=None`` / DSBC).
 
 comparisons = [
     (
         "n_neighbors",
-        [("n = 6", run(6, 0.2, 0.0)), ("n = 30", run(30, 0.2, 0.0))],
+        [("n = 6", run(6, 0.2, None)), ("n = 30", run(30, 0.2, None))],
     ),
     (
         "scan_fraction",
-        [("f = 0.02", run(20, 0.02, 0.0)), ("f = 0.4", run(20, 0.4, 0.0))],
+        [("f = 0.02", run(20, 0.02, None)), ("f = 0.4", run(20, 0.4, None))],
     ),
     (
         "threshold",
         [
-            ("t = 0.0 (DSBC)", run(20, 0.2, 0.0)),
+            ("t = None (DSBC)", run(20, 0.2, None)),
             ("t = 0.25 (DS greedy)", run(20, 0.2, 0.25)),
         ],
     ),

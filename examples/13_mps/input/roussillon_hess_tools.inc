@@ -745,7 +745,7 @@ def simulate_layer(
     result = ds_simulate(
         training_image=ti,
         sim_shape=trend.shape,
-        threshold=args.threshold,
+        threshold=args.threshold or None,
         scan_fraction=args.scan_fraction,
         rng_path=rng.random,
         rng_nodes=rng.random,

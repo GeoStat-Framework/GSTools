@@ -10,15 +10,15 @@ import pytest
 from gstools.mps import (
     DirectSampling,
     MPSModel,
+    PostProcessing,
     TrainingImage,
     Variable,
     _core,
 )
-from gstools.mps.model import _validate_post_processing
 from gstools.mps.training_image import _data_range, _validate_n_neighbors
 
 
-@pytest.mark.parametrize("name", [None, "named"])
+@pytest.mark.parametrize("name", ["field", "named"])
 def test_common_support_adjustment(name):
     ti = TrainingImage(
         Variable(
@@ -38,7 +38,7 @@ def test_common_support_adjustment(name):
         ti.adjust_value(1e308, [1e308], [-1e308])
 
 
-@pytest.mark.parametrize("name", [None, "named"])
+@pytest.mark.parametrize("name", ["field", "named"])
 def test_asymmetric_penalty_helper_and_supplied_missingness(name):
     ti = TrainingImage(
         Variable(
@@ -115,7 +115,11 @@ def test_helper_malformed_inputs_raise(kwargs):
 )
 def test_count_conversion_is_exact(value):
     assert _validate_n_neighbors(value, None) == int(value)
-    assert _validate_post_processing(value) == int(value)
+    if isinstance(value, (bool, np.bool_)):
+        with pytest.raises(ValueError, match="bool"):
+            PostProcessing(value)
+    else:
+        assert PostProcessing(value).passes == int(value)
 
 
 @pytest.mark.parametrize(
@@ -125,11 +129,12 @@ def test_count_conversion_rejects_loss_or_invalid(value):
     with pytest.raises(ValueError):
         _validate_n_neighbors(value, None)
     with pytest.raises(ValueError):
-        _validate_post_processing(value)
+        PostProcessing(value)
 
 
 def test_count_zero_policy():
-    assert _validate_post_processing(False) == 0
+    with pytest.raises(ValueError):
+        PostProcessing(0)
     with pytest.raises(ValueError):
         _validate_n_neighbors(0, None)
 
@@ -220,14 +225,18 @@ def test_threshold_mode_and_zone_namespace(threshold):
     import gstools as gs
 
     ti = TrainingImage(np.array([0.0, 1.0]))
-    assert MPSModel(ti, threshold=threshold).threshold == 0.0
+    if threshold is None:
+        assert MPSModel(ti, threshold=threshold).threshold is None
+    else:
+        with pytest.raises(ValueError, match="threshold"):
+            MPSModel(ti, threshold=threshold)
     assert isinstance(gs.mps.Zone(ti, where=np.ones(2, bool)), gs.mps.Zone)
 
 
 def test_penalty_helper_rejects_overflowing_weight_total():
     ti = TrainingImage(
         Variable(
-            None,
+            "field",
             [0, 1],
             n_neighbors=2,
             penalty_matrix=[[0.0, 0.2], [0.7, 0.0]],

@@ -12,9 +12,9 @@ The distance metric then selects how two continuous neighborhoods are compared:
 * ``"variation"``: compares relative variations, so similar local shapes can
   match even when the local mean shifts.
 
-We keep ``threshold=0.0`` for all three runs. This is the DSBC setting: DS
+We keep ``threshold=None`` for all three runs. This is the DSBC setting: DS
 takes the best selectable candidate within the configured scan budget,
-with an early exit for an exact zero-distance match. ``None`` is equivalent.
+with an early exit for an exact zero-distance match.
 That keeps this first continuous example focused on the metric choice instead
 of threshold tuning.
 
@@ -51,7 +51,7 @@ for distance, label in metrics:
         distance=distance,
         n_neighbors=12,
     )
-    ds = gs.DirectSampling(gs.MPSModel(ti, scan_fraction=0.3, threshold=0.0))
+    ds = gs.mps.DirectSampling(gs.mps.MPSModel(ti, scan_fraction=0.3, threshold=None))
     fields[label] = ds(grid, seed=3)
 
 ###############################################################################

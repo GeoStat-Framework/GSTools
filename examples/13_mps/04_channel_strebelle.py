@@ -43,7 +43,7 @@ if not data_path.exists():
 with np.load(data_path) as data:
     ti_arr = data["array1"].astype(int)
 
-ti = gs.TrainingImage(ti_arr, categorical=True, n_neighbors=20)
+ti = gs.mps.TrainingImage(ti_arr, categorical=True, n_neighbors=20)
 
 ###############################################################################
 # Take unique conditioning points from the training image patterns. The grid is
@@ -62,12 +62,13 @@ cond_val = ti_arr[cond_x_idx, cond_y_idx]
 ###############################################################################
 # Simulate with DSBC-style parameters (best-candidate + partial scan).
 
-ds = gs.DirectSampling(gs.MPSModel(ti, scan_fraction=0.08, threshold=0.0))
+ds = gs.mps.DirectSampling(gs.mps.MPSModel(ti, scan_fraction=0.08, threshold=None))
 ds.set_condition([cond_x, cond_y], cond_val)
 grid = [np.arange(sg_size, dtype=float), np.arange(sg_size, dtype=float)]
 field = ds(grid, seed=42)
 
 assert np.all(field[cond_x_idx, cond_y_idx] == cond_val)
+assert np.isin(field, np.unique(ti_arr)).all()
 
 ###############################################################################
 # Plot the training image crop next to the conditional realization.

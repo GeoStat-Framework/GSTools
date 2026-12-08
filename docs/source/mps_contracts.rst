@@ -31,8 +31,8 @@ in the main and cleanup configurations. This example simulates a 100 × 100 ×
 Candidate selection
 -------------------
 
-``threshold=0.0`` is the default best-candidate (DSBC) mode. ``None``, integer
-zero, and negative zero are equivalent inputs. DS returns the lowest-distance
+``threshold=None`` is the default best-candidate (DSBC) mode. Python maps
+``None`` to the native API 8 value ``0.0``. DS returns the lowest-distance
 selectable candidate examined within the scan budget; it can stop at an exact
 zero distance because no smaller nonnegative distance exists. This does not
 require an exact match and does not imply a full-TI search. Ties retain the first
@@ -40,7 +40,7 @@ minimum encountered.
 
 For a finite positive threshold, the first selectable candidate with distance
 **strictly below** the threshold is accepted. If none qualifies, DS uses the
-best visited candidate. Negative and nonfinite thresholds are rejected. Values
+best visited candidate. Zero, negative, and nonfinite thresholds are rejected. Values
 above one accept the first selectable match for distances bounded by one. Lp
 distances can exceed one when conditioning lies outside the training-image
 range. The raw DS field preserves hard conditioning at every threshold.
@@ -48,7 +48,7 @@ range. The raw DS field preserves hard conditioning at every threshold.
 For a nonempty valid candidate window, the budget is
 ``max(1, min(window_size, floor(scan_fraction * selected_TI_size)))``. The
 selected TI is the zone TI at a zoned node. Cleanup uses the effective scan
-fraction after division by ``post_processing_factor``. The optimum is over the
+fraction after division by ``PostProcessing.factor``. The optimum is over the
 examined selectable candidates, not all TI locations. Empty events and searches
 without selectable candidates use the engine's unconditional fallback; these
 are distinct from malformed native input, which raises a validation error.
@@ -60,7 +60,7 @@ The controls address different orders and budgets:
 * ``scan_path`` sets the TI candidate order at each node. Sequential scanning
   wraps raster order from a node-local random start; random scanning samples
   distinct positions without replacement.
-* ``post_processing_path`` sets the cleanup revisit order.
+* ``PostProcessing.path`` sets the cleanup revisit order.
 * ``scan_fraction`` sets the candidate budget relative to TI size, capped by
   the valid window.
 * ``threshold`` sets approximate-match early acceptance.
@@ -81,7 +81,11 @@ is ``M = diag(1 / scale) @ matrix_derotate(dim, angles)``; row-vector lags use
 ``lags_ti = lags_sg @ M.T`` before integer-grid rounding. For example, in 2D,
 ``rotation=np.pi/2`` with ``scale=[2, 1]`` applies a quarter-turn and a factor-two
 stretch of simulated structures along the first local axis relative to the TI.
-Exact identity settings preserve the untransformed path.
+Exact identity settings preserve the untransformed path. In 3D a stationary
+scalar is the first angle only. An angle specified once per node by an array
+or callable is broadcast to all rotation components. Pass three components
+per node to request a specific combination of angles, such as
+``[theta, 0, 0]`` for first-plane rotation.
 
 Distances and penalties
 -----------------------
@@ -129,8 +133,11 @@ uses values updated earlier in that pass.
 
 For continuous variables, the separate call-time option ``post_process=False`` disables
 the Field mean/normalizer/trend pipeline for access to raw values. Categorical
-variables retain their labels. Multivariate calls return a dictionary keyed by
-variable name and, when saved, store the fields under those names.
+variables retain their labels. A one-variable call returns one array. Multiple
+variables are returned as a tuple in training-image declaration order. By
+default, multivariate calls store results under the variable names. Supply a
+list through ``store`` to use other names, or ``store=False`` to skip storage.
+A training image built from a bare array names its variable ``"field"``.
 
 Zones select TI data, shape, value ranges, and missingness by domain. Search
 settings come from the effective primary or cleanup configuration, not the
@@ -194,10 +201,11 @@ labels to small integers, or center/rescale continuous data before conversion.
 For example, ``2**60`` is exact but ``2**60 + 3`` is not. This check cannot
 recover distinctions already lost in an input converted to floating point.
 
-``n_neighbors`` and ``post_processing`` accept integer types without converting
-them through float. Integral floats and booleans remain accepted for
-compatibility; fractional values, strings, and nonfinite numbers are rejected.
-Neighbor counts must be positive; cleanup pass counts may be zero.
+Counts are checked without converting integers through float. Neighbor counts
+must be positive. ``PostProcessing.passes`` accepts positive integral values
+and rejects booleans. Use ``post_processing=None`` to disable cleanup.
+Positive radii below one remain supported in grid-index units. Explicit
+``num_threads=0`` selects serial execution.
 
 
 Active simulation domains
@@ -208,7 +216,7 @@ shape. True cells are active. False cells are excluded from the main simulation
 path, all neighbor events and cleanup paths/dependency graphs, and remain NaN
 in every output variable. They are not filled and subsequently erased. Hard
 conditions outside the active mask are rejected before control RNG streams are
-acquired. ``post_processing_mask`` narrows cleanup targets only; it does not
+acquired. ``PostProcessing.mask`` narrows cleanup targets only; it does not
 replace an active simulation mask. Zone TIs and partial multivariate conditions
 use the same active domain.
 

@@ -5,6 +5,13 @@ import numbers
 import numpy as np
 
 
+def read_only_copy(arr):
+    """Return a private, non-writeable copy of ``arr``."""
+    arr = np.array(arr)
+    arr.flags.writeable = False
+    return arr
+
+
 def exact_count(value, *, minimum, context):
     """Accept integers, bools and integral real floats without truncation.
 
@@ -43,11 +50,20 @@ def _validate_real_data(values, categorical, context):
                 raise ValueError(
                     f"{context}: values must be exactly representable in float64."
                 )
-    if array.dtype.kind not in "iu" or not array.size:
+    if array.dtype.kind in "iu" and array.size:
+        if int(array.min()) >= -(2**53) and int(array.max()) <= 2**53:
+            return
+        integers = np.unique(array)
+    elif not isinstance(values, np.ndarray):
+        # Mixed Python integers and floats can lose bits during np.asarray.
+        integers = (
+            v
+            for v in np.asarray(values, dtype=object).flat
+            if isinstance(v, numbers.Integral) and abs(int(v)) > 2**53
+        )
+    else:
         return
-    if int(array.min()) >= -(2**53) and int(array.max()) <= 2**53:
-        return
-    for value in np.unique(array):
+    for value in integers:
         integer = int(value)
         if int(float(integer)) != integer:
             remedy = (

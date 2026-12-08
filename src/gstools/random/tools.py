@@ -25,8 +25,9 @@ class MasterRNG:
         The seed of the master RNG, if ``None``,
         a random seed is used. Default: ``None``
     seed_sequence : :class:`bool`, optional
-        Spawn child :class:`numpy.random.SeedSequence` objects rather than
-        legacy 16-bit integer seeds. Default: ``False``.
+        Derive child seeds from :class:`numpy.random.SeedSequence` instead of
+        16-bit integers, making stream collisions practically impossible.
+        Default: ``False``
 
     """
 
@@ -41,7 +42,7 @@ class MasterRNG:
             self._master_rng = lambda: self._master_rng_fct.randint(1, 2**16)
 
     def __call__(self):
-        """Return an integer seed, or a spawned SeedSequence when enabled."""
+        """Return a random seed (a child ``SeedSequence`` if enabled)."""
         return self._master_rng()
 
     @property  # pragma: no cover

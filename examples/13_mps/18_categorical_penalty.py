@@ -45,7 +45,7 @@ ti_arr = np.digitize(smooth, edges).astype(int)  # values in {0, 1, 2}
 # Plain categorical variable vs. one carrying an ordinal penalty matrix. Only
 # ``penalty_matrix`` differs between the two training images.
 
-plain_var = gs.mps.Variable(None, ti_arr, categorical=True, n_neighbors=16)
+plain_var = gs.mps.Variable("facies", ti_arr, categorical=True, n_neighbors=16)
 # Mismatching labels one level apart is cheap; a 0<->2 event mismatch has cost 1.
 penalty = np.array(
     [
@@ -55,17 +55,20 @@ penalty = np.array(
     ]
 )
 penalty_var = gs.mps.Variable(
-    None, ti_arr, categorical=True, n_neighbors=16, penalty_matrix=penalty
+    "facies", ti_arr, categorical=True, n_neighbors=16, penalty_matrix=penalty
 )
 
 grid = [np.arange(60, dtype=float), np.arange(60, dtype=float)]
-kw = dict(scan_fraction=0.2, threshold=0.0)
-field_plain = gs.DirectSampling(
-    gs.MPSModel(gs.mps.TrainingImage(plain_var), **kw)
+kw = dict(scan_fraction=0.2, threshold=None)
+field_plain = gs.mps.DirectSampling(
+    gs.mps.MPSModel(gs.mps.TrainingImage(plain_var), **kw)
 )(grid, seed=11)
-field_penalty = gs.DirectSampling(
-    gs.MPSModel(gs.mps.TrainingImage(penalty_var), **kw)
+field_penalty = gs.mps.DirectSampling(
+    gs.mps.MPSModel(gs.mps.TrainingImage(penalty_var), **kw)
 )(grid, seed=11)
+
+for _f in (field_plain, field_penalty):
+    assert np.isin(_f, np.unique(ti_arr)).all()
 
 # Compare the realizations; distinct settings need not yield distinct fields.
 print("fields differ:", not np.array_equal(field_plain, field_penalty))

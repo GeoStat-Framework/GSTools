@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from gstools.mps import DirectSampling, MPSModel, TrainingImage, Variable, Zone
+from gstools.mps import (
+    DirectSampling,
+    MPSModel,
+    PostProcessing,
+    TrainingImage,
+    Variable,
+    Zone,
+)
 
 
 # --- DS02: continuous range must not overflow its input dtype ---------------
@@ -50,9 +57,11 @@ def test_zero_weight_does_not_change_match():
         ds = DirectSampling(
             MPSModel(
                 ti,
-                threshold=0.0,
+                threshold=None,
                 scan_fraction=1.0,
-                post_processing=post_processing,
+                post_processing=PostProcessing(post_processing)
+                if post_processing
+                else None,
             )
         )
         ds.set_condition([[0.0, 1.0]], {"a": [np.nan, 1.0], "b": [1.0, 0.0]})
@@ -65,8 +74,8 @@ def test_zero_weight_does_not_change_match():
         )
         # The exact A match pastes 0 at node 0; the all-undefined zero-weight B
         # must not turn the score into NaN (0*inf) and flip it to 1.
-        assert field["a"].tolist() == [0.0, 1.0]
-        assert field["b"].tolist() == [1.0, 0.0]
+        assert field[0].tolist() == [0.0, 1.0]
+        assert field[1].tolist() == [1.0, 0.0]
 
 
 # --- DS04: variation paste shifts over the common finite support ------------
@@ -81,9 +90,11 @@ def test_variation_common_support_paste(post_processing):
     ds = DirectSampling(
         MPSModel(
             ti,
-            threshold=0.0,
+            threshold=None,
             scan_fraction=1.0,
-            post_processing=post_processing,
+            post_processing=PostProcessing(post_processing)
+            if post_processing
+            else None,
         )
     )
     ds.set_condition([[1.0, 2.0]], np.array([100.0, 200.0]))
@@ -218,7 +229,7 @@ def test_unlimited_radius_matches_full_grid_finite():
             path="sequential",
             node_seed=1,
             post_process=False,
-        )["b"]
+        )[1]
     np.testing.assert_array_equal(fields[None], fields[8])
 
 
@@ -300,7 +311,7 @@ def test_univariate_nonfinite_position_rollback():
 def test_invalid_hard_category_rejected():
     ti = TrainingImage(
         Variable(
-            None,
+            "field",
             np.array([[0, 1], [1, 0]]),
             n_neighbors=2,
             penalty_matrix=[[0.0, 1.0], [1.0, 0.0]],
@@ -322,7 +333,7 @@ def test_wrong_shaped_cleanup_mask_rejected(mask):
     ti = TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2)
     with pytest.raises(ValueError, match="post_processing_mask shape"):
         DirectSampling(
-            MPSModel(ti, post_processing=1, post_processing_mask=mask), seed=1
+            MPSModel(ti, post_processing=PostProcessing(1, mask=mask)), seed=1
         )([np.arange(2.0), np.arange(2.0)], store=False)
 
 
@@ -344,7 +355,7 @@ def test_threshold_none_is_dsbc():
             TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2),
             threshold=None,
         ).threshold
-        == 0.0
+        is None
     )
 
 
@@ -365,13 +376,11 @@ def test_none_seeds_accepted():
 
 def test_post_processing_setters():
     m = MPSModel(TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2))
-    m.post_processing = 2
-    m.post_processing_factor = 2.0
-    m.post_processing_path = "same"
+    m.post_processing = PostProcessing(2, factor=2.0, path="same")
     assert (
-        m.post_processing,
-        m.post_processing_factor,
-        m.post_processing_path,
+        m.post_processing.passes,
+        m.post_processing.factor,
+        m.post_processing.path,
     ) == (2, 2.0, "same")
 
 
@@ -390,7 +399,13 @@ def test_zone_setter_validates_cleanup_penalty():
         np.ones((2, 2), bool),
     )
     model = MPSModel(
-        primary, post_processing=1, post_processing_variables=[override]
+        primary,
+        post_processing=PostProcessing(
+            1,
+            overrides={
+                override.name: {"penalty_matrix": override.penalty_matrix}
+            },
+        ),
     )
     with pytest.raises(ValueError):
         model.zones = [
@@ -414,7 +429,7 @@ def test_fractional_post_processing_rejected(bad):
     with pytest.raises(ValueError, match="integer"):
         MPSModel(
             TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2),
-            post_processing=bad,
+            post_processing=PostProcessing(bad),
         )
 
 
@@ -450,7 +465,7 @@ def test_whole_grid_zone_matches_standalone_masked_ti():
         (ti_from(finite), [Zone(ti_from(data), np.ones(2, bool))]),
     ]:
         ds = DirectSampling(
-            MPSModel(primary, zones=zones, threshold=0.0, scan_fraction=1.0)
+            MPSModel(primary, zones=zones, threshold=None, scan_fraction=1.0)
         )
         ds.set_condition([[0.0, 1.0]], {"a": [0.0, 0.0], "b": [10.0, np.nan]})
         results.append(
@@ -460,7 +475,7 @@ def test_whole_grid_zone_matches_standalone_masked_ti():
                 node_seed=1,
                 post_process=False,
                 store=False,
-            )["b"].tolist()
+            )[1].tolist()
         )
     # The zone now scans with its own (masked) flags, so a whole-grid identical
     # masked zone matches the standalone masked TI (both [10, 20]).
@@ -478,7 +493,7 @@ def test_random_scan_reaches_all_categories():
     seen = set()
     for seed in range(64):
         ds = DirectSampling(
-            MPSModel(ti, scan_fraction=1.0, threshold=0.0, scan_path="random")
+            MPSModel(ti, scan_fraction=1.0, threshold=None, scan_path="random")
         )
         ds.set_condition([[0.0]], {"guide": [0.0]})
         field = ds(
@@ -488,7 +503,7 @@ def test_random_scan_reaches_all_categories():
             post_process=False,
             store=False,
         )
-        seen.add(int(field["value"][0]))
+        seen.add(int(field[1][0]))
     # The biased LCG could only return 1 or 2 mod 4 first; every category is now
     # reachable on a budget-1 exact-match scan.
     assert seen == {0, 1, 2, 3}

@@ -164,8 +164,9 @@ def _check_category_codes(values, n_cat, context):
 
 
 _SENTINEL = object()
+ANON_NAME = "field"
 
-_REPLACE_FIELDS = frozenset(
+SEARCH_FIELDS = frozenset(
     {
         "distance",
         "weight",
@@ -189,7 +190,7 @@ def _record_explicit(init):
     @functools.wraps(init)
     def wrapper(self, *args, **kwargs):
         init(self, *args, **kwargs)
-        self._explicit = frozenset(kwargs) & _REPLACE_FIELDS
+        self._explicit = frozenset(kwargs) & SEARCH_FIELDS
 
     return wrapper
 
@@ -263,9 +264,7 @@ class Variable:
         cond_weight=1.0,
         _trusted=False,
     ):
-        if name is not None and (
-            not isinstance(name, str) or not name.isidentifier()
-        ):
+        if not isinstance(name, str) or not name.isidentifier():
             raise ValueError(
                 f"Variable: name must be a valid Python identifier, got {name!r}."
             )
@@ -276,7 +275,8 @@ class Variable:
         # of a writable base is not safe to share, so the flag is never
         # inferred from ``flags.writeable``. has_nan/d_max are still recomputed.
         data_arr = np.asarray(data)
-        _validate_real_data(data_arr, bool(categorical), f"Variable {name!r}")
+        if not _trusted:
+            _validate_real_data(data, bool(categorical), f"Variable {name!r}")
         self._data = data_arr if _trusted else np.array(data_arr, copy=True)
         if (
             np.issubdtype(self._data.dtype, np.floating)
@@ -291,7 +291,7 @@ class Variable:
         self._weight = None if weight is None else float(weight)
         if self._weight is not None and not 0 <= self._weight < np.inf:
             raise ValueError(
-                f"Variable: weight must be finite and >= 0, got {weight!r}."
+                f"Variable {name!r}: weight must be finite and >= 0, got {weight!r}."
             )
         self._distance_power = float(distance_power)
         if not 0 <= self._distance_power < np.inf:
@@ -464,18 +464,10 @@ class Variable:
         """:class:`numpy.ndarray` or None: Frozen per-category penalty matrix (read-only)."""
         return self._penalty_matrix
 
-    # --- mutable property ---
-
     @property
     def n_neighbors(self):
         """:class:`int`: Maximum neighbours in the data event."""
         return self._n_neighbors
-
-    @n_neighbors.setter
-    def n_neighbors(self, value):
-        self._n_neighbors = _validate_n_neighbors(
-            value, self._variation_p_norm
-        )
 
     def replace(self, **overrides):
         """New Variable sharing this one's data buffer; only search config differs.
@@ -491,11 +483,11 @@ class Variable:
                 "overridden here -- they define what the variable is; "
                 "construct a new Variable instead."
             )
-        unknown = set(overrides) - _REPLACE_FIELDS
+        unknown = set(overrides) - SEARCH_FIELDS
         if unknown:
             raise ValueError(
                 f"Variable.replace(): unknown field(s) {sorted(unknown)!r}; "
-                f"valid fields are {sorted(_REPLACE_FIELDS)!r}."
+                f"valid fields are {sorted(SEARCH_FIELDS)!r}."
             )
         kwargs = dict(
             categorical=self._categorical,
@@ -540,9 +532,10 @@ class TrainingImage:
 
     Parameters
     ----------
-    data : :class:`numpy.ndarray` or list of :class:`Variable`
-        Training image data. Pass a numpy array for a univariate TI; pass a
-        non-empty list of :class:`Variable` objects for a multivariate TI.
+    data : numpy.ndarray, Variable, or list or tuple of Variable
+        A bare array creates a variable named ``"field"``. Preconfigured
+        variables keep their names and declaration order. A collection with
+        one variable behaves like a single Variable.
     categorical : :class:`bool`, optional
         Whether the variable is categorical (univariate TIs only). Default: ``True``.
     distance : :class:`str`, optional
@@ -553,6 +546,9 @@ class TrainingImage:
         Maximum neighbours in the data event (univariate TIs only). Default: 32.
     max_radius : :class:`float` or None, optional
         Exclude SG neighbours beyond this distance (univariate TIs only). Default: None.
+    penalty_matrix : array-like, optional
+        Categorical mismatch costs for bare-array input. See :class:`Variable`
+        for the required shape and category codes.
     distance_power : :class:`float`, optional
         Exponent δ for spatial-decay weighting of neighbours
         (Mariethoz2010 Eq. 3). Applied to **all** distance types.
@@ -568,56 +564,47 @@ class TrainingImage:
         self,
         data,
         *,
-        categorical=True,
-        distance="l1",
-        n_neighbors=32,
-        max_radius=None,
+        categorical=_SENTINEL,
+        distance=_SENTINEL,
+        n_neighbors=_SENTINEL,
+        max_radius=_SENTINEL,
+        penalty_matrix=_SENTINEL,
         distance_power=_SENTINEL,
         cond_weight=_SENTINEL,
     ):
-        # distance_power/cond_weight are per-Variable settings. TrainingImage
-        # only forwards them for the bare-array (anonymous-Variable) sugar; for
-        # a Variable (or list) they must be configured on the Variable itself.
-        if isinstance(data, (list, Variable)) and (
-            distance_power is not _SENTINEL or cond_weight is not _SENTINEL
-        ):
-            raise ValueError(
-                "TrainingImage: distance_power/cond_weight must be set on each "
-                "Variable, not on TrainingImage, when passing a Variable or a "
-                "list of Variables."
-            )
+        sugar_kwargs = {
+            "categorical": categorical,
+            "distance": distance,
+            "n_neighbors": n_neighbors,
+            "max_radius": max_radius,
+            "penalty_matrix": penalty_matrix,
+            "distance_power": distance_power,
+            "cond_weight": cond_weight,
+        }
+        given = {k: v for k, v in sugar_kwargs.items() if v is not _SENTINEL}
 
-        if isinstance(data, list):
-            self._init_from_variables(data)
+        if isinstance(data, (list, tuple)):
+            if given:
+                raise ValueError(
+                    f"TrainingImage: {sorted(given)!r} are array-input "
+                    "sugar keyword arguments and have no effect when data "
+                    "is a list of Variable objects (each Variable already "
+                    "carries its own search config). Configure them on the "
+                    "Variable instead, or omit them here."
+                )
+            self._init_from_variables(list(data))
         elif isinstance(data, Variable):
-            # Univariate sugar: caller supplies a pre-configured Variable
-            self._multivariate = False
-            self._variables = [data]
-            self._var_map = {data.name: data}
-            self._shape = data.data.shape
-            self._has_nan = data.has_nan
-            self._normalized_weights = None
+            if given:
+                raise ValueError(
+                    f"TrainingImage: {sorted(given)!r} are array-input "
+                    "sugar keyword arguments and have no effect when data "
+                    "is a pre-built Variable (it already carries its own "
+                    "search config). Configure them on the Variable "
+                    "instead, or omit them here."
+                )
+            self._init_from_variables([data])
         else:
-            # Univariate sugar: bare array → anonymous Variable (name=None)
-            self._multivariate = False
-            var = Variable(
-                None,
-                data,
-                categorical=categorical,
-                distance=distance,
-                weight=1.0,
-                n_neighbors=n_neighbors,
-                max_radius=max_radius,
-                distance_power=(
-                    0.0 if distance_power is _SENTINEL else distance_power
-                ),
-                cond_weight=(1.0 if cond_weight is _SENTINEL else cond_weight),
-            )
-            self._variables = [var]
-            self._var_map = {None: var}
-            self._shape = var.data.shape
-            self._has_nan = var.has_nan
-            self._normalized_weights = None
+            self._init_from_variables([Variable(ANON_NAME, data, **given)])
 
     def _init_from_variables(self, var_list):
         if not var_list or not all(isinstance(v, Variable) for v in var_list):
@@ -639,7 +626,7 @@ class TrainingImage:
             raise ValueError(
                 "TrainingImage: All variables must have the same shape."
             )
-        self._multivariate = True
+        self._multivariate = len(var_list) > 1
         self._variables = list(var_list)
         self._var_map = {v.name: v for v in self._variables}
         self._shape = shapes.pop()
@@ -649,7 +636,7 @@ class TrainingImage:
         # mixed → error.
         raw = [v.weight for v in var_list]
         n = len(var_list)
-        if all(w is None for w in raw):
+        if n == 1 or all(w is None for w in raw):
             self._normalized_weights = {v.name: 1.0 / n for v in var_list}
         elif any(w is None for w in raw):
             raise ValueError(
@@ -717,14 +704,12 @@ class TrainingImage:
 
     @property
     def variables(self):
-        """:class:`list` of :class:`Variable`: All variables (univariate has one anonymous entry)."""
+        """:class:`list` of :class:`Variable`: All variables (univariate has one entry)."""
         return list(self._variables)
 
     @property
     def weights(self):
-        """:class:`dict` or None: Normalized {name: float} weights for MV TIs; None for UV."""
-        if not self._multivariate:
-            return None
+        """:class:`dict`: Normalized weights by variable name."""
         return dict(self._normalized_weights)
 
     def variable(self, name=_SENTINEL):
@@ -963,7 +948,7 @@ class TrainingImage:
         data_event_ti : array-like
             TI data event (used to compute Z̄(y)).
         var : str or None, optional
-            Variable name for multivariate TIs. ``None`` selects the anonymous
+            Variable name for multivariate TIs. ``None`` selects the sole
             univariate variable.
 
         Returns
@@ -1143,41 +1128,6 @@ class TrainingImage:
             f"categorical={v.categorical}, "
             f"distance={v.distance!r})"
         )
-
-
-def _resolve_post_ti(primary_ti, post_processing_variables):
-    """Build the post-processing TrainingImage: primary variables, with the
-    explicitly set fields of any named override applied (unset ones inherit).
-
-    Defensively validates names against ``primary_ti`` even though
-    :class:`~gstools.mps.MPSModel` already does.
-    """
-    override_map = {v.name: v for v in post_processing_variables}
-    unknown = set(override_map) - {v.name for v in primary_ti.variables}
-    if unknown:
-        raise ValueError(
-            f"post_processing_variables name(s) {sorted(map(str, unknown))!r} "
-            "not found in the primary TrainingImage's variables "
-            f"{sorted(str(v.name) for v in primary_ti.variables)!r}."
-        )
-    post_vars = [
-        primary.replace(**{f: getattr(ov, f) for f in ov._explicit})
-        if (ov := override_map.get(primary.name)) is not None
-        else primary
-        for primary in primary_ti.variables
-    ]
-    if primary_ti.multivariate:
-        raw = [v.weight for v in post_vars]
-        if any(w is None for w in raw) and not all(w is None for w in raw):
-            raise ValueError(
-                "MPSModel: post-processing weights must be set on every "
-                "variable (primary or override) or on none"
-            )
-    return (
-        TrainingImage(post_vars)
-        if primary_ti.multivariate
-        else TrainingImage(post_vars[0])
-    )
 
 
 def _post_pass_n_neighbors(post_ti, p_f):

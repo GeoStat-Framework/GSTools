@@ -13,12 +13,11 @@ serves as a reproducibility example for the implementation.
 
 **Only the channel variable is simulated here** — the context variable is
 *known everywhere* and merely guides the match. Later in this gallery, the
-:ref:`bivariate joint simulation example <sphx_glr_examples_13_mps_11_bivariate_joint.py>`
+:ref:`bivariate joint simulation example <sphx_glr_examples_13_mps_12_bivariate_joint.py>`
 has no exhaustive secondary field and simulates **both** variables together.
 
 The bundled figure uses a 250x250 grid, 30 channel neighbors, one context
-neighbor, ``scan_fraction=0.5``, ``threshold=0.01``, seed 42, and four threads
-(bit-identical to the original serial run).
+neighbor, ``scan_fraction=0.5``, ``threshold=0.01``, seed 42, and four threads.
 """
 
 from pathlib import Path
@@ -96,7 +95,7 @@ with np.load(data_path) as data:
 #
 # ``channels`` is the simulated categorical variable. ``context`` is a
 # continuous secondary variable that guides channel placement.
-ti = gs.TrainingImage(
+ti = gs.mps.TrainingImage(
     [
         gs.mps.Variable(
             "channels",
@@ -116,7 +115,7 @@ ti = gs.TrainingImage(
     ]
 )
 
-model = gs.MPSModel(ti, scan_fraction=0.5, threshold=0.01)
+model = gs.mps.MPSModel(ti, scan_fraction=0.5, threshold=0.01)
 
 ###############################################################################
 # **Provide exhaustive context data.**
@@ -137,7 +136,7 @@ cond_val = {
     "context": context_sg.flatten(),
 }
 
-ds = gs.DirectSampling(model)
+ds = gs.mps.DirectSampling(model)
 ds.set_condition(cond_pos, cond_val)
 
 ###############################################################################
@@ -151,8 +150,9 @@ if generate_output:
     output_dir.mkdir(exist_ok=True)
     print(f"Simulating multivariate field ({sg_size}x{sg_size})...")
     fields = ds([xs_sg, ys_sg], seed=42, num_threads=4)
-    channels_sim = fields["channels"]
-    context_sim = fields["context"]
+    channels_sim, context_sim = fields
+    assert np.isin(channels_sim, np.unique(channels_ti)).all()
+    assert np.array_equal(context_sim, context_sg)  # context is honoured
 
     fig = plot_multivariate_result(
         channels_ti, context_ti, channels_sim, context_sim

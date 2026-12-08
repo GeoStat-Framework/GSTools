@@ -52,9 +52,10 @@ region = np.zeros((sg_size, sg_size), dtype=bool)
 region[sg_size // 2 :, :] = True
 zone = gs.mps.Zone(zone_ti, region)
 
-field = gs.DirectSampling(
-    gs.MPSModel(primary, scan_fraction=0.08, threshold=0.0, zones=[zone])
+field = gs.mps.DirectSampling(
+    gs.mps.MPSModel(primary, scan_fraction=0.08, threshold=None, zones=[zone])
 )(grid, seed=7)
+assert np.isin(field, np.unique(ti_arr)).all()
 
 ###############################################################################
 # Plot the two training-image crops and the zoned realization. The channel

@@ -1,20 +1,18 @@
-"""Threshold aliases preserve streams and fields, including nonzero matches."""
+"""Best-candidate mode preserves streams, including nonzero matches."""
 
 import numpy as np
 import pytest
 
-from gstools.mps import DirectSampling, MPSModel, TrainingImage
+from gstools.mps import DirectSampling, MPSModel, PostProcessing, TrainingImage
 
 
 @pytest.mark.parametrize("scan", ["sequential", "random"])
 @pytest.mark.parametrize("cleanup", [0, 1])
-def test_threshold_alias_fields_and_remaining_streams(scan, cleanup):
+def test_default_and_explicit_none_match_fields_and_streams(scan, cleanup):
     results, streams = [], []
     ti = TrainingImage(np.indices((10, 11)).sum(axis=0) % 3, n_neighbors=3)
     for settings in (
         {},
-        {"threshold": 0},
-        {"threshold": -0.0},
         {"threshold": None},
     ):
         ds = DirectSampling(
@@ -22,7 +20,7 @@ def test_threshold_alias_fields_and_remaining_streams(scan, cleanup):
                 ti,
                 scan_path=scan,
                 scan_fraction=0.2,
-                post_processing=cleanup,
+                post_processing=PostProcessing(cleanup) if cleanup else None,
                 **settings,
             ),
             seed=7,

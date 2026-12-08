@@ -51,7 +51,7 @@ def test_single_rust_engine_pass_per_call():
     try:
         data = (np.indices((20, 20)).sum(axis=0) % 2).astype(float)
         ti = gs.TrainingImage(data, n_neighbors=8)
-        model = gs.MPSModel(ti, scan_fraction=0.3, threshold=0.0)
+        model = gs.MPSModel(ti, scan_fraction=0.3, threshold=None)
         gs.DirectSampling(model, seed=1)(
             [np.arange(16.0), np.arange(16.0)], store=False
         )

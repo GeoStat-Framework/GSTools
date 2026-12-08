@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 
 import gstools as gs
-from gstools.mps import Variable
+from gstools.mps import PostProcessing, Variable
 from gstools.mps import simulate as _sim
 from gstools.mps.simulate import ds_simulate
-from gstools.mps.training_image import _post_pass_n_neighbors, _resolve_post_ti
+from gstools.mps.training_image import _post_pass_n_neighbors
 from gstools.random.rng import RNG
 
 
@@ -26,52 +26,6 @@ def test_variable_records_explicit_fields():
     assert "n_neighbors" in repl._explicit
 
 
-# --- validators ---
-@pytest.mark.parametrize("bad", [-1, -5])
-def test_post_processing_rejects_negative(bad):
-    with pytest.raises(ValueError, match="post_processing must be >= 0"):
-        gs.mps.MPSModel(_ti(), post_processing=bad)
-
-
-@pytest.mark.parametrize("bad", [0.0, -1.0, np.inf, np.nan])
-def test_post_processing_factor_rejects_nonfinite_or_nonpositive(bad):
-    with pytest.raises(ValueError, match="post_processing_factor"):
-        gs.mps.MPSModel(_ti(), post_processing_factor=bad)
-
-
-def test_post_processing_path_validation():
-    # valid string modes + None + explicit array accepted
-    for p in (None, "same", "random", "sequential"):
-        gs.mps.MPSModel(_ti(), post_processing_path=p)
-    gs.mps.MPSModel(_ti(), post_processing_path=np.zeros((5, 2), dtype=int))
-    with pytest.raises(ValueError, match="post_processing_path"):
-        gs.mps.MPSModel(_ti(), post_processing_path="spiral")
-    with pytest.raises(ValueError, match="2-D"):
-        gs.mps.MPSModel(_ti(), post_processing_path=np.zeros(5, dtype=int))
-
-
-def test_post_processing_mask_rejects_non_boolean():
-    with pytest.raises(TypeError, match="post_processing_mask"):
-        gs.mps.MPSModel(_ti(), post_processing_mask=np.zeros((20, 20), int))
-
-
-# --- override validation (must keep primary data + kind) ---
-def test_post_processing_variables_must_match_primary_data_and_kind():
-    ti = _ti()
-    bad = Variable(None, np.ones((20, 20)))  # different data
-    with pytest.raises(ValueError, match="keep the primary"):
-        gs.mps.MPSModel(ti, post_processing=1, post_processing_variables=[bad])
-
-
-def test_post_processing_variables_override_via_replace_is_accepted():
-    ti = _ti()
-    ov = ti.variable().replace(n_neighbors=8)
-    model = gs.mps.MPSModel(
-        ti, post_processing=1, post_processing_variables=[ov]
-    )
-    assert len(model.post_processing_variables) == 1
-
-
 # --- effort check: variation cleanup must keep >= 2 neighbours ---
 def test_post_pass_effort_rejects_variation_below_two_neighbours():
     ti = gs.mps.TrainingImage(
@@ -82,31 +36,29 @@ def test_post_pass_effort_rejects_variation_below_two_neighbours():
     )
     # factor 2 -> round(2/2) = 1 post-pass neighbour -> invalid for variation
     with pytest.raises(ValueError, match="variation"):
-        gs.mps.MPSModel(ti, post_processing=1, post_processing_factor=2.0)
+        gs.mps.MPSModel(ti, post_processing=PostProcessing(1, factor=2.0))
 
 
 # --- helpers ---
 def test_resolve_post_ti_applies_only_explicit_overrides():
     ti = _ti()  # n_neighbors=16, l1 by default
-    ov = ti.variable().replace(n_neighbors=4)
-    post = _resolve_post_ti(ti, [ov])
-    assert post.variable().n_neighbors == 4
+    post = PostProcessing(1, overrides={"field": {"n_neighbors": 4}})
+    model = gs.mps.MPSModel(ti, post_processing=post)
+    assert model._resolved.post_ti.variable().n_neighbors == 4
 
 
 def test_post_pass_n_neighbors_rounds_and_floors():
     ti = _ti()  # n_neighbors=16
     nk = _post_pass_n_neighbors(ti, 4.0)  # 16/4 = 4
-    assert nk[None] == 4
+    assert nk["field"] == 4
     nk1 = _post_pass_n_neighbors(ti, 100.0)  # floored at 1
-    assert nk1[None] == 1
+    assert nk1["field"] == 1
 
 
 # --- defaults ---
 def test_post_processing_defaults():
     model = gs.mps.MPSModel(_ti())
-    assert model.post_processing == 0
-    assert model.post_processing_factor == 1.0
-    assert model.post_processing_variables == []
+    assert model.post_processing is None
 
 
 # --- Independent cleanup oracle and conditioning invariants ---------------
@@ -122,7 +74,7 @@ def test_post_processing_defaults():
 # the scan kernel has separate numerical reference tests.
 
 
-_ORACLE_KW = dict(threshold=0.0, scan_fraction=1.0, boundary="partial")
+_ORACLE_KW = dict(threshold=None, scan_fraction=1.0, boundary="partial")
 
 
 def _cont_ti():
@@ -135,7 +87,7 @@ def _cont_ti():
 def _resim_one_node(ti, sim_shape, field, node):
     """Resimulate a single node with every other cell conditioned (DSBC)."""
     conditions = {
-        idx: {None: float(field[idx])}
+        idx: {"field": float(field[idx])}
         for idx in np.ndindex(*sim_shape)
         if idx != node
     }
@@ -150,7 +102,7 @@ def _resim_one_node(ti, sim_shape, field, node):
         scan_path="sequential",
         **_ORACLE_KW,
     )
-    return result[None][node]
+    return result["field"][node]
 
 
 def _oracle_one_pass(ti, sim_shape, field0):
@@ -177,8 +129,7 @@ def test_post_processing_serial_matches_oracle():
     f1 = gs.mps.DirectSampling(
         gs.mps.MPSModel(
             ti,
-            post_processing=1,
-            post_processing_path="sequential",
+            post_processing=PostProcessing(1, path="sequential"),
             **_ORACLE_KW,
         )
     )(pos, seed=4, path="random")
@@ -195,7 +146,7 @@ def test_post_processing_zero_is_bit_identical():
         pos, seed=11
     )
     pp0 = gs.mps.DirectSampling(
-        gs.mps.MPSModel(ti, scan_fraction=0.4, post_processing=0)
+        gs.mps.MPSModel(ti, scan_fraction=0.4, post_processing=None)
     )(pos, seed=11)
     np.testing.assert_array_equal(base, pp0)
 
@@ -206,7 +157,9 @@ def test_post_processing_is_reproducible():
 
     def run():
         return gs.mps.DirectSampling(
-            gs.mps.MPSModel(ti, scan_fraction=0.4, post_processing=3)
+            gs.mps.MPSModel(
+                ti, scan_fraction=0.4, post_processing=PostProcessing(3)
+            )
         )(pos, seed=9)
 
     np.testing.assert_array_equal(run(), run())
@@ -217,7 +170,10 @@ def test_post_processing_preserves_hard_data():
     pos = (np.arange(10.0), np.arange(10.0))
     ds = gs.mps.DirectSampling(
         gs.mps.MPSModel(
-            ti, scan_fraction=0.5, threshold=0.0, post_processing=3
+            ti,
+            scan_fraction=0.5,
+            threshold=None,
+            post_processing=PostProcessing(3),
         )
     )
     # Condition three grid nodes to fixed categories.
@@ -234,7 +190,7 @@ def test_post_processing_mask_freezes_non_selected_cells():
     ti = _cont_ti()
     pos = (np.arange(8.0), np.arange(8.0))
     f0 = gs.mps.DirectSampling(
-        gs.mps.MPSModel(ti, scan_fraction=0.4, post_processing=0)
+        gs.mps.MPSModel(ti, scan_fraction=0.4, post_processing=None)
     )(pos, seed=2)
     mask = np.zeros((8, 8), dtype=bool)
     mask[2:6, 2:6] = True  # only the interior block may be cleaned
@@ -242,8 +198,7 @@ def test_post_processing_mask_freezes_non_selected_cells():
         gs.mps.MPSModel(
             ti,
             scan_fraction=0.4,
-            post_processing=2,
-            post_processing_mask=mask,
+            post_processing=PostProcessing(2, mask=mask),
         )
     )(pos, seed=2)
     # Cells outside the mask are never re-simulated -> identical to no cleanup.
@@ -264,11 +219,18 @@ def test_post_processing_metric_override_both_directions(direction):
         n_neighbors=12,
     )
     pos = (np.arange(10.0), np.arange(10.0))
-    kw = dict(scan_fraction=0.4, threshold=0.1, post_processing=1)
-    base = gs.mps.DirectSampling(gs.mps.MPSModel(ti, **kw))(pos, seed=3)
-    override = ti.variable().replace(distance=over_distance)
+    kw = dict(scan_fraction=0.4, threshold=0.1)
+    base = gs.mps.DirectSampling(
+        gs.mps.MPSModel(ti, post_processing=PostProcessing(1), **kw)
+    )(pos, seed=3)
     changed = gs.mps.DirectSampling(
-        gs.mps.MPSModel(ti, post_processing_variables=[override], **kw)
+        gs.mps.MPSModel(
+            ti,
+            post_processing=PostProcessing(
+                1, overrides={"field": {"distance": over_distance}}
+            ),
+            **kw,
+        )
     )(pos, seed=3)
     # The override flips the cleanup distance (and its paste rule: variation's
     # mean-shift on/off), so the cleaned field must differ.
@@ -301,7 +263,9 @@ _BIG_POS = (np.arange(24.0), np.arange(24.0))
 
 def test_cleanup_serial_equals_parallel(capture_cleanup_threads):
     ti = _big_ti()
-    kw = dict(scan_fraction=0.4, threshold=0.05, post_processing=2)
+    kw = dict(
+        scan_fraction=0.4, threshold=0.05, post_processing=PostProcessing(2)
+    )
     f1 = gs.mps.DirectSampling(gs.mps.MPSModel(ti, **kw))(
         _BIG_POS, seed=7, num_threads=1
     )
@@ -317,7 +281,9 @@ def test_cleanup_serial_equals_parallel(capture_cleanup_threads):
 
 def test_cleanup_parallel_is_reproducible():
     ti = _big_ti()
-    kw = dict(scan_fraction=0.4, threshold=0.05, post_processing=2)
+    kw = dict(
+        scan_fraction=0.4, threshold=0.05, post_processing=PostProcessing(2)
+    )
 
     def run():
         return gs.mps.DirectSampling(gs.mps.MPSModel(ti, **kw))(
@@ -334,8 +300,7 @@ def test_cleanup_serial_equals_parallel_random_post_path():
     kw = dict(
         scan_fraction=0.4,
         threshold=0.05,
-        post_processing=2,
-        post_processing_path="random",
+        post_processing=PostProcessing(2, path="random"),
     )
     f1 = gs.mps.DirectSampling(gs.mps.MPSModel(ti, **kw))(
         _BIG_POS, seed=21, num_threads=1
@@ -356,7 +321,10 @@ def test_cleanup_serial_equals_parallel_with_zones(capture_cleanup_threads):
     region[:12] = True  # top half scans the zone TI
     zone = gs.mps.Zone(zone_ti, region)
     kw = dict(
-        scan_fraction=0.4, threshold=0.05, post_processing=1, zones=[zone]
+        scan_fraction=0.4,
+        threshold=0.05,
+        post_processing=PostProcessing(1),
+        zones=[zone],
     )
     f1 = gs.mps.DirectSampling(gs.mps.MPSModel(primary, **kw))(
         _BIG_POS, seed=5, num_threads=1
@@ -376,17 +344,32 @@ def test_cleanup_configuration_keeps_sparse_search_overrides():
     post = gs.mps.PostProcessing(1, factor=2, path="same", overrides=overrides)
     overrides["a"]["n_neighbors"] = 2
     model = gs.MPSModel(image, post_processing=post)
-    image.variable().n_neighbors = 7
-    resolved = _resolve_post_ti(
-        image, model.post_processing_variables
-    ).variable()
-    assert model.post_processing == 1
-    assert model.post_processing_factor == 2
-    assert model.post_processing_path == "same"
+    resolved = model._resolved.post_ti.variable()
+    assert model.post_processing is post
+    assert post.passes == 1
+    assert post.factor == 2
+    assert post.path == "same"
     assert resolved.n_neighbors == 4
     assert resolved.max_radius == 2
-    with pytest.raises(ValueError, match="unknown variables"):
+    with pytest.raises(ValueError, match="not found"):
         model.post_processing = gs.mps.PostProcessing(
             2, overrides={"missing": {}}
         )
-    assert model.post_processing == 1
+    assert model.post_processing is post
+
+
+def test_low_level_cleanup_override_keeps_primary_data():
+    ti = _ti()
+    rng = RNG(0).random
+    other = Variable("field", np.ones(ti.shape))
+    with pytest.raises(ValueError, match="keep the primary"):
+        ds_simulate(
+            ti,
+            ti.shape,
+            threshold=None,
+            scan_fraction=1.0,
+            rng_path=rng,
+            rng_nodes=rng,
+            post_processing=1,
+            post_processing_variables=[other],
+        )

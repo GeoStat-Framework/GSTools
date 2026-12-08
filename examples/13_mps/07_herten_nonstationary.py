@@ -13,12 +13,13 @@ multivariate co-simulation. This example changes rotation only. Separate example
 demonstrate scale.
 
 The angle ranges from 0 to -12 degrees across the x samples of the 8 m-wide crop.
-The positive threshold 0.05 accepts approximate matches; the library default
-remains zero (best candidate within budget). See :ref:`mps-contracts`. One cleanup
-pass revisits simulated nodes using their current neighborhoods; see
-:ref:`sphx_glr_examples_13_mps_15_post_processing_cleanup.py`.
-Continue with :ref:`sphx_glr_examples_13_mps_07_channel_strebelle_radial.py`
-for radial geometry, then :ref:`sphx_glr_examples_13_mps_08_multivariate_context.py`
+This example uses a threshold of 0.05 to accept approximate matches. The
+default, ``threshold=None``, selects the best candidate within the scan budget.
+See :ref:`mps-contracts`. One cleanup pass revisits simulated nodes using their
+current neighborhoods. See
+:ref:`sphx_glr_examples_13_mps_16_post_processing_cleanup.py`.
+Continue with :ref:`sphx_glr_examples_13_mps_08_channel_strebelle_radial.py`
+for radial geometry, then :ref:`sphx_glr_examples_13_mps_09_multivariate_context.py`
 for multiple variables.
 
 **The default preview displays a curated figure from a prior simulation.** It
@@ -27,7 +28,7 @@ uses no network and performs no new numerical validation. To regenerate both
 
     MPLBACKEND=Agg GSTOOLS_MPS_HERTEN_REGENERATE=1 \
       GSTOOLS_MPS_HERTEN_OUTPUT_DIR=/tmp/new-herten-result \
-      python examples/13_mps/19_herten_nonstationary.py
+      python examples/13_mps/07_herten_nonstationary.py
 
 The output directory must be new. ``GSTOOLS_MPS_HERTEN_THREADS`` optionally changes
 the requested two threads and is recorded in provenance. Regeneration may take
@@ -58,6 +59,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -72,6 +74,7 @@ EXAMPLE_DIR = (
 )
 INPUT_HASH = "c88baaeff13f58539889477180fcf685107dcf78d9e6561308d04f196d1fcc74"
 SEED = 13
+THRESHOLD = 0.05
 CONTRACT = "ds-seedsequence-mt19937-v1"
 
 
@@ -133,16 +136,16 @@ def simulate_case(
         "facies", ti_data, categorical=True, n_neighbors=n_neighbors
     )
     geometry = {"rotation": rotation_map(shape)} if rotated else {}
-    model = gs.MPSModel(
+    model = gs.mps.MPSModel(
         gs.mps.TrainingImage(variable),
         scan_fraction=scan_fraction,
-        threshold=0.05,
+        threshold=THRESHOLD,
         scan_path="random",
-        post_processing=1,
+        post_processing=gs.mps.PostProcessing(1),
         boundary="partial",
         **geometry,
     )
-    ds = gs.DirectSampling(model)
+    ds = gs.mps.DirectSampling(model)
     raw = ds(
         [np.arange(n, dtype=float) for n in shape],
         seed=SEED,
@@ -193,16 +196,22 @@ def source_identity(module):
     """Record the imported file and checkout state when available."""
     path = Path(module.__file__).resolve()
     result = {"origin": str(path), "version": module.__version__}
-    for parent in path.parents:
-        if (parent / ".git").exists():
-            for key, args in (
-                ("head", ["rev-parse", "HEAD"]),
-                ("status", ["status", "--porcelain"]),
-            ):
-                result[key] = subprocess.check_output(
-                    ["git", "-C", str(parent), *args], text=True, timeout=30
-                ).strip()
-            break
+    git = shutil.which("git")
+    if git is None:
+        return result
+    head = subprocess.run(
+        [git, "-C", str(path.parent), "rev-parse", "--verify", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if head.returncode == 0:
+        result["head"] = head.stdout.strip()
+        result["status"] = subprocess.check_output(
+            [git, "-C", str(path.parent), "status", "--porcelain"],
+            text=True,
+            timeout=30,
+        ).strip()
     return result
 
 
@@ -231,7 +240,7 @@ def regenerate(output, threads=2):
         "controls": {
             "n_neighbors": 50,
             "scan_fraction": 0.3,
-            "threshold": 0.05,
+            "threshold": THRESHOLD,
             "scan_path": "random",
             "path": "random",
             "post_processing": 1,

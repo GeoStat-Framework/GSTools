@@ -37,7 +37,7 @@ ti_data = ((np.sin(gx / 5.0) + np.sin((gx + gy) / 8.0)) > 0).astype(int)
 # that the values are facies labels, not continuous numbers. When DS compares
 # two neighborhoods, it counts how many facies labels match or mismatch.
 
-ti = gs.TrainingImage(ti_data, categorical=True, n_neighbors=12)
+ti = gs.mps.TrainingImage(ti_data, categorical=True, n_neighbors=12)
 print(ti)
 
 ###############################################################################
@@ -49,11 +49,12 @@ print(ti)
 #   (set on the :any:`TrainingImage`).
 # * ``scan_fraction`` — fraction of the TI search window scanned per cell
 #   (smaller is faster, slightly noisier).
-# * ``threshold=0.0`` — the recommended DSBC mode: always take the best match.
+# * ``threshold=None`` — the recommended DSBC mode: always take the best match.
 
-ds = gs.DirectSampling(gs.MPSModel(ti, scan_fraction=0.3, threshold=0.0))
+ds = gs.mps.DirectSampling(gs.mps.MPSModel(ti, scan_fraction=0.3, threshold=None))
 grid = [np.arange(40, dtype=float), np.arange(40, dtype=float)]
 field = ds(grid, seed=20250616)
+assert np.isin(field, np.unique(ti_data)).all()
 
 ###############################################################################
 # Plot the training image next to the realization. The result is not a copy of

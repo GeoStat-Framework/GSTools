@@ -43,7 +43,8 @@ Region-bound training images for zonated simulation.
 """
 
 from gstools.mps.direct_sampling import DirectSampling
-from gstools.mps.model import MPSModel, PostProcessing
+from gstools.mps.model import MPSModel
+from gstools.mps.post_processing import PostProcessing
 from gstools.mps.training_image import TrainingImage, Variable
 from gstools.mps.zone import Zone
 

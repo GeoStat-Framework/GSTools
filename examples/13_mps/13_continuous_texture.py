@@ -5,14 +5,14 @@ Continuous conditioning with a bundled texture
 This compact workflow combines hard conditioning with a continuous texture. It
 uses the ``tiContinuous.txt`` training image from geone, samples random
 hard data from that texture, and compares the conditional simulation with the
-TI through both maps and histograms. The example reproduces the continuous
+TI through both maps and histograms. The example follows the continuous
 conditioning workflow in `Mariethoz et al. (2010)
 <https://doi.org/10.1029/2008WR007621>`_ using a bundled input image.
 
 The bundled figure uses a 200x200 grid, ``distance="l4"``,
 ``n_neighbors=75``, ``scan_fraction=0.4``, ``threshold=0.01``,
 ``cond_weight=2``, seed 1, four threads, and a sequential path. For a more
-expensive DSBC-style experiment, try ``threshold=0.0`` and a larger
+expensive DSBC-style experiment, try ``threshold=None`` and a larger
 neighborhood in the regeneration settings.
 
 .. note::
@@ -37,7 +37,6 @@ example_dir = (
 data_path = example_dir / "input" / "geone_continuous_texture.npz"
 output_dir = example_dir / "output"
 output_path = output_dir / "continuous_stone_conditioning.png"
-
 
 ###############################################################################
 # **Small display and plotting helpers.**
@@ -116,7 +115,7 @@ grid_size = ti_data.shape[0]
 #
 # ``distance="l4"`` compares continuous data events using the fourth-power
 # distance used for this texture example.
-ti = gs.TrainingImage(
+ti = gs.mps.TrainingImage(
     ti_data,
     categorical=False,
     distance="l4",
@@ -137,9 +136,9 @@ rand_ti_x = rng.randint(0, grid_size, n_cond)
 rand_ti_y = rng.randint(0, grid_size, n_cond)
 cond_val = ti_data[rand_ti_x, rand_ti_y]
 
-model = gs.MPSModel(ti, scan_fraction=0.4, threshold=0.01)
+model = gs.mps.MPSModel(ti, scan_fraction=0.4, threshold=0.01)
 
-ds = gs.DirectSampling(model)
+ds = gs.mps.DirectSampling(model)
 ds.set_condition([cond_x, cond_y], cond_val)
 
 x = y = np.arange(grid_size, dtype=float)
@@ -148,9 +147,8 @@ x = y = np.arange(grid_size, dtype=float)
 # **Run Direct Sampling, or reuse the saved result.**
 #
 # The training-image/model setup above runs, but the simulation stays opt-in.
-# At four threads and the sequential path used here, it took 157.7 seconds
-# (about 2 minutes 38 seconds) on our machine. Set this to True to regenerate
-# the result; normal gallery execution displays the saved figure.
+# Set this to True to regenerate the result (several minutes); normal gallery
+# execution displays the saved figure.
 generate_output = False
 if generate_output:
     output_dir.mkdir(exist_ok=True)
@@ -159,6 +157,12 @@ if generate_output:
         f"with {n_cond} conditioning points..."
     )
     field = ds([x, y], seed=1, num_threads=4, path="sequential")
+    assert np.isfinite(field).all()
+    # Hard data are honoured at their nearest grid node.
+    ix = np.clip(np.rint(cond_x).astype(int), 0, grid_size - 1)
+    iy = np.clip(np.rint(cond_y).astype(int), 0, grid_size - 1)
+    _, first = np.unique(ix * grid_size + iy, return_index=True)
+    assert np.allclose(field[ix[first], iy[first]], cond_val[first])
 
     fig = plot_continuous_result(ti_data, field, cond_x, cond_y, cond_val)
     fig.savefig(output_path, dpi=180, bbox_inches="tight")
