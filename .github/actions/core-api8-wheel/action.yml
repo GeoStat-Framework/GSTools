@@ -11,7 +11,7 @@ runs:
         rustup toolchain install stable --profile minimal
         python -m pip wheel --no-deps \
           --wheel-dir "$RUNNER_TEMP/core-wheelhouse" \
-          "gstools-core @ git+https://github.com/jeilealr/GSTools-Core.git@debb88dec2063daad49e108ba1836b77f01eb94d"
+          "gstools-core @ git+https://github.com/jeilealr/GSTools-Core.git@0b1164b4ab98ddf7e1410ffae2900840c5895109"
 
         python - <<'PY'
         import os
