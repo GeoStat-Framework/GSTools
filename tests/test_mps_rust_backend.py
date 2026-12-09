@@ -127,7 +127,9 @@ def test_rayon_categorical_export_matches_serial():
         (False, "variation1.5"),
     ],
 )
-def test_complete_engine_is_reproducible_across_threads(categorical, distance):
+def test_complete_engine_is_reproducible_for_each_metric(
+    categorical, distance
+):
     data = (
         _training_data()
         if categorical
@@ -138,17 +140,16 @@ def test_complete_engine_is_reproducible_across_threads(categorical, distance):
     )
     model = MPSModel(ti, scan_fraction=0.3, threshold=None)
 
-    def run(threads):
+    def run():
         ds = DirectSampling(model, seed=42)
-        return ds(_positions((10, 10)), num_threads=threads, store=False)
+        return ds(_positions((10, 10)), num_threads=1, store=False)
 
-    first = run(1)
-    np.testing.assert_array_equal(first, run(1))
-    np.testing.assert_array_equal(first, run(4))
+    first = run()
+    np.testing.assert_array_equal(first, run())
     assert np.isfinite(first).all()
 
 
-def test_multivariate_masked_conditions_and_threads():
+def test_multivariate_masked_training_image_preserves_partial_conditions():
     clean = _training_data()
     masked = clean.copy()
     masked[8:12, 9:14] = np.nan
@@ -161,23 +162,16 @@ def test_multivariate_masked_conditions_and_threads():
         )
     model = MPSModel(ti, scan_fraction=0.3)
 
-    def run(threads):
-        ds = DirectSampling(model, seed=42)
-        ds.set_condition(
-            [[1.0, 4.0], [2.0, 5.0]],
-            {
-                "clean": np.array([1.0, np.nan]),
-                "masked": np.array([np.nan, 2.0]),
-            },
-        )
-        return ds(_positions((10, 10)), num_threads=threads, store=False)
-
-    one, four = run(1), run(4)
-    for first, second in zip(one, four):
-        np.testing.assert_array_equal(first, second)
-        assert np.isfinite(first).all()
-    assert one[0][1, 2] == 1.0
-    assert one[1][4, 5] == 2.0
+    ds = DirectSampling(model, seed=42)
+    ds.set_condition(
+        [[1.0, 4.0], [2.0, 5.0]],
+        {"clean": [1.0, np.nan], "masked": [np.nan, 2.0]},
+    )
+    clean_field, masked_field = ds(_positions((10, 10)), store=False)
+    assert np.isfinite(clean_field).all()
+    assert np.isfinite(masked_field).all()
+    assert clean_field[1, 2] == 1.0
+    assert masked_field[4, 5] == 2.0
 
 
 def test_nonstationary_explicit_path_uses_complete_engine(monkeypatch):

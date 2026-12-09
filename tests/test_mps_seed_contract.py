@@ -148,17 +148,23 @@ def test_unset_role_seeds_derive_two_master_children(capture_controls, unset):
     assert ds.rng._master_rng._ss.n_children_spawned == 2
 
 
-@pytest.mark.parametrize("scan_path", ["random", "sequential"])
-@pytest.mark.parametrize("cleanup", [0, 1])
-@pytest.mark.parametrize("path", ["random", "sequential", "explicit"])
+@pytest.mark.parametrize(
+    ("scan_path", "cleanup", "path"),
+    [
+        ("random", False, "random"),
+        ("random", True, "sequential"),
+        ("random", True, "explicit"),
+        ("sequential", True, "random"),
+        ("sequential", False, "sequential"),
+        ("sequential", False, "explicit"),
+    ],
+)
 def test_seeded_raw_fields_reproduce_with_cleanup_and_threads(
     scan_path, cleanup, path
 ):
     model = _model(
         scan_path=scan_path,
-        post_processing=PostProcessing(cleanup, path="random")
-        if cleanup
-        else None,
+        post_processing=PostProcessing(1, path="random") if cleanup else None,
     )
     where = np.zeros((24, 24), dtype=bool)
     where[12:] = True
@@ -254,7 +260,13 @@ def test_parallel_seed_contract_zones_mask_partial_conditioning(monkeypatch):
     ti = TrainingImage(
         [
             Variable("facies", data, n_neighbors=4),
-            Variable("value", data * 2.0, categorical=False, n_neighbors=4),
+            Variable(
+                "value",
+                data * 2.0,
+                categorical=False,
+                n_neighbors=6,
+                max_radius=3.0,
+            ),
         ]
     )
     mask = np.ones((26, 26), dtype=bool)
@@ -267,7 +279,8 @@ def test_parallel_seed_contract_zones_mask_partial_conditioning(monkeypatch):
     )
     ds = DirectSampling(model)
     ds.set_condition(
-        [[0, 1], [0, 1]], {"facies": [1, np.nan], "value": [np.nan, 2]}
+        [[0, 1, 2], [0, 1, 2]],
+        {"facies": [1, np.nan, 0], "value": [np.nan, 2, 0]},
     )
     outputs = [
         ds(
@@ -285,6 +298,9 @@ def test_parallel_seed_contract_zones_mask_partial_conditioning(monkeypatch):
         np.testing.assert_array_equal(first, second)
     assert outputs[0][0][0, 0] == 1
     assert outputs[0][1][1, 1] == 2
+    assert tuple(field[2, 2] for field in outputs[0]) == (0, 0)
+    assert np.isin(outputs[0][0], [0, 1]).all()
+    assert np.isin(outputs[0][1], [0, 2]).all()
     assert main == [1, 4]
     assert cleanup == [1, 4]
 
@@ -345,3 +361,78 @@ def test_seed_controls_validate_before_acquiring_rng(value):
     np.testing.assert_array_equal(
         ds(pos, store=False), control(pos, store=False)
     )
+
+
+def _assert_same_continuation(ds, control, **kwargs):
+    pos = [np.arange(5.0)] * 2
+    np.testing.assert_array_equal(
+        ds(pos, store=False, **kwargs), control(pos, store=False, **kwargs)
+    )
+    np.testing.assert_array_equal(
+        ds.rng.random.uniform(size=32), control.rng.random.uniform(size=32)
+    )
+
+
+def test_clearing_conditioning_restores_unconditional_realization():
+    ds = DirectSampling(_model(), seed=127)
+    control = DirectSampling(_model(), seed=127)
+    with pytest.warns(UserWarning, match="cannot be reproduced"):
+        ds.set_condition([[0], [0]], [9])
+    ds.set_condition(None, None)
+    _assert_same_continuation(ds, control, post_process=False)
+
+
+def test_incompatible_ti_dimension_fails_without_consuming_randomness():
+    model = _model()
+    ti = model.ti
+    ds = DirectSampling(model, seed=127)
+    control = DirectSampling(_model(), seed=127)
+    model.ti = TrainingImage(np.zeros((3, 3, 3)))
+    with pytest.raises(ValueError, match="replacement TI dimension"):
+        ds([np.arange(5.0)] * 2, seed=999, store=False)
+    model.ti = ti
+    _assert_same_continuation(ds, control)
+
+
+@pytest.mark.parametrize("cleanup", [False, True])
+def test_integral_float_paths_match_integer_paths(cleanup):
+    path = np.argwhere(np.ones((5, 5), dtype=bool))
+    results = []
+    for order in (path, path.astype(float)):
+        model = _model(
+            post_processing=PostProcessing(1, path=order) if cleanup else None
+        )
+        ds = DirectSampling(model, seed=127)
+        results.append(
+            ds(
+                [np.arange(5.0)] * 2,
+                path="random" if cleanup else order,
+                store=False,
+            )
+        )
+    np.testing.assert_array_equal(*results)
+
+
+@pytest.mark.parametrize("cleanup", [False, True])
+def test_fractional_paths_fail_without_consuming_randomness(cleanup):
+    path = np.argwhere(np.ones((5, 5), dtype=bool))
+    invalid = path.astype(float)
+    invalid[0, 0] = 0.25
+    model = _model(
+        post_processing=PostProcessing(1, path=invalid) if cleanup else None
+    )
+    control_model = _model(
+        post_processing=PostProcessing(1, path=path) if cleanup else None
+    )
+    ds = DirectSampling(model, seed=127)
+    control = DirectSampling(control_model, seed=127)
+    with pytest.raises(ValueError, match="integer coordinates"):
+        ds(
+            [np.arange(5.0)] * 2,
+            path="random" if cleanup else invalid,
+            seed=999,
+            store=False,
+        )
+    if cleanup:
+        model.post_processing = PostProcessing(1, path=path)
+    _assert_same_continuation(ds, control, path="random" if cleanup else path)

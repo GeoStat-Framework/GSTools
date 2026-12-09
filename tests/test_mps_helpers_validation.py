@@ -139,13 +139,13 @@ def test_count_zero_policy():
         _validate_n_neighbors(0, None)
 
 
-@pytest.mark.parametrize("categorical", [False, True])
 @pytest.mark.parametrize(
-    "data",
+    ("data", "categorical"),
     [
-        np.array([2**60, 2**60 + 3], np.int64),
-        np.array([np.iinfo(np.int64).max]),
-        np.array([np.iinfo(np.uint64).max], np.uint64),
+        (np.array([2**60, 2**60 + 3], np.int64), False),
+        (np.array([2**60, 2**60 + 3], np.int64), True),
+        (np.array([np.iinfo(np.int64).max]), False),
+        (np.array([np.iinfo(np.uint64).max], np.uint64), True),
     ],
 )
 def test_lossy_integer_data_rejected(data, categorical):
@@ -283,3 +283,39 @@ def test_extreme_event_weights_preserve_candidate_ranking():
         None, [0, 0], [[0, 1], [1, 0]], lag_norms=[2, 3]
     )
     np.testing.assert_array_equal(actual, [0, 1])
+
+
+def test_missing_sg_values_do_not_contribute_to_penalty_score():
+    ti = TrainingImage(
+        Variable("facies", [0, 1], penalty_matrix=[[0, 0.2], [0.7, 0]])
+    )
+    # Row one shares only the last two values, giving (.15*.7 + .05*.2)/.2.
+    # Row two has one matching value and row three has no shared value.
+    distances = ti.vec_distance_var(
+        None,
+        [np.nan, 1, 0],
+        [[1, 0, 1], [0, 1, np.nan], [1, np.nan, np.nan]],
+        weights=[0.8, 0.15, 0.05],
+    )
+    np.testing.assert_allclose(distances, [0.575, 0, np.inf])
+    np.testing.assert_array_equal(
+        ti.vec_distance_var(None, [np.nan, np.nan], [[0, 1], [1, 0]]), [0, 0]
+    )
+    assert ti.vec_distance_var(None, [0, 1], np.empty((0, 2))).shape == (0,)
+
+
+def test_extended_precision_data_cannot_be_silently_rounded():
+    if np.finfo(np.longdouble).nmant <= np.finfo(np.float64).nmant:
+        pytest.skip(
+            "this platform has no precision beyond float64 in longdouble"
+        )
+    exact = np.array([0, 1, 2], dtype=np.longdouble)
+    np.testing.assert_array_equal(
+        TrainingImage(exact, categorical=False).data, exact
+    )
+    extra_bit = np.nextafter(np.longdouble(1), np.longdouble(2))
+    assert extra_bit != np.longdouble(np.float64(extra_bit))
+    with pytest.raises(ValueError, match="exactly representable in float64"):
+        TrainingImage(
+            np.array([0, extra_bit], dtype=np.longdouble), categorical=False
+        )

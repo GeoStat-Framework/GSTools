@@ -50,26 +50,19 @@ def test_random_scan_differs_from_sequential():
     assert not np.array_equal(f_seq, f_rand)
 
 
-# --- random scan: serial == parallel (determinism across thread counts) ---
-def test_random_scan_serial_parallel_identical_above_cutoff():
-    # > 512 path nodes to actually exercise the multi-threaded DAG schedule.
+@pytest.mark.parametrize("scan_path", ["sequential", "random"])
+def test_scan_serial_parallel_identical_above_cutoff(scan_path, monkeypatch):
+    from gstools.mps import simulate
+
+    used_threads = []
+    monkeypatch.setattr(
+        simulate,
+        "_MPS_RUST_ENGINE_STATS_HOOK",
+        lambda stats: used_threads.append(stats["used_threads"]),
+    )
     pos = [np.arange(24, dtype=float)] * 2  # 576 nodes
-    ds1 = gs.mps.DirectSampling(
-        gs.mps.MPSModel(_ti(), scan_fraction=0.3, scan_path="random")
-    )
-    f1 = ds1(pos, seed=5, num_threads=1)
-    ds4 = gs.mps.DirectSampling(
-        gs.mps.MPSModel(_ti(), scan_fraction=0.3, scan_path="random")
-    )
-    f4 = ds4(pos, seed=5, num_threads=4)
-    np.testing.assert_array_equal(f1, f4)
-
-
-# --- sequential scan also stays serial/parallel identical (guard) ---
-def test_sequential_scan_serial_parallel_identical_above_cutoff():
-    pos = [np.arange(24, dtype=float)] * 2
-    ds1 = gs.mps.DirectSampling(gs.mps.MPSModel(_ti(), scan_fraction=0.3))
-    ds4 = gs.mps.DirectSampling(gs.mps.MPSModel(_ti(), scan_fraction=0.3))
-    np.testing.assert_array_equal(
-        ds1(pos, seed=5, num_threads=1), ds4(pos, seed=5, num_threads=4)
-    )
+    ds = _ds(scan_path)
+    serial = ds(pos, seed=5, num_threads=1)
+    parallel = ds(pos, seed=5, num_threads=4)
+    np.testing.assert_array_equal(serial, parallel)
+    assert used_threads == [1, 4]

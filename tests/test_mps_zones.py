@@ -149,3 +149,35 @@ def test_zoned_simulation_reports_overlap_at_call_time():
     ds = gs.mps.DirectSampling(gs.mps.MPSModel(primary, zones=[z1, z2]))
     with pytest.raises(ValueError, match="overlap"):
         ds([np.arange(8, dtype=float)] * 2, seed=1)
+
+
+def test_zone_callable_grid_shape_matches_materialized_mask():
+    ti = _primary()
+    zti = gs.mps.TrainingImage(np.ones((8, 8)), n_neighbors=3)
+    mask = np.indices((5, 5))[0] >= 2
+    pos = [np.arange(5.0)] * 2
+    fields = []
+    for where in (mask, lambda x, y: mask, lambda x, y: mask.ravel()):
+        model = gs.mps.MPSModel(ti, zones=[Zone(zti, where)])
+        fields.append(gs.mps.DirectSampling(model, seed=127)(pos, store=False))
+    for field in fields[1:]:
+        np.testing.assert_array_equal(field, fields[0])
+    np.testing.assert_array_equal(fields[0], mask.astype(float))
+
+
+def test_bad_zone_callable_shape_fails_without_consuming_randomness():
+    ti = _primary()
+    zone = Zone(ti, lambda x, y: np.ones((2, 2, 2), dtype=bool))
+    model = gs.mps.MPSModel(ti, zones=[zone])
+    ds = gs.mps.DirectSampling(model, seed=127)
+    control = gs.mps.DirectSampling(gs.mps.MPSModel(ti), seed=127)
+    pos = [np.arange(5.0)] * 2
+    with pytest.raises(ValueError, match="where callable must return shape"):
+        ds(pos, seed=999, store=False)
+    model.zones = []
+    np.testing.assert_array_equal(
+        ds(pos, store=False), control(pos, store=False)
+    )
+    np.testing.assert_array_equal(
+        ds.rng.random.uniform(size=32), control.rng.random.uniform(size=32)
+    )

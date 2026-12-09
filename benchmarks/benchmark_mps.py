@@ -24,12 +24,20 @@ import numpy as np
 # package. The try/except lets ASV skip when MPS is absent or its required
 # GSTools-Core MPS kernels are unavailable.
 try:
-    from gstools.mps import DirectSampling, MPSModel, TrainingImage, Variable
+    from gstools.mps import (
+        DirectSampling,
+        MPSModel,
+        PostProcessing,
+        TrainingImage,
+        Variable,
+    )
 
     _MPS_AVAILABLE = True
 except (ImportError, ModuleNotFoundError):
     _MPS_AVAILABLE = False
-    DirectSampling = MPSModel = TrainingImage = Variable = None  # type: ignore[assignment,misc]
+    DirectSampling = MPSModel = PostProcessing = TrainingImage = Variable = (
+        None  # type: ignore[assignment,misc]
+    )
 
 
 def _check_mps_available():
@@ -53,15 +61,15 @@ TI_CASES = (
 )
 
 DS_CASES = (
-    "cat_dsbc_small",  # categorical TI=40×40, SG=20×20, n=8,  f=0.3, t=0.0
-    "cat_dsbc_medium",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=0.0  (baseline)
-    "cat_dsbc_large",  # categorical TI=120×120, SG=40×40, n=16, f=0.3, t=0.0
+    "cat_dsbc_small",  # categorical TI=40×40, SG=20×20, n=8,  f=0.3, t=None
+    "cat_dsbc_medium",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=None  (baseline)
+    "cat_dsbc_large",  # categorical TI=120×120, SG=40×40, n=16, f=0.3, t=None
     "cat_ds_medium",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=0.1  (DS mode)
-    "cont_l1_medium",  # continuous   TI=60×60, SG=30×30, n=12, f=0.3, t=0.0, l1
-    "cat_dsbc_hiscan",  # categorical TI=60×60, SG=30×30, n=12, f=0.8, t=0.0  (high scan)
-    "cat_dsbc_highk",  # categorical TI=60×60, SG=30×30, n=24, f=0.3, t=0.0  (more neighbors)
-    "cat_dsbc_cond",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=0.0, conditioned
-    "cat_dsbc_cleanup",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=0.0, post_processing=3
+    "cont_l1_medium",  # continuous   TI=60×60, SG=30×30, n=12, f=0.3, t=None, l1
+    "cat_dsbc_hiscan",  # categorical TI=60×60, SG=30×30, n=12, f=0.8, t=None  (high scan)
+    "cat_dsbc_highk",  # categorical TI=60×60, SG=30×30, n=24, f=0.3, t=None  (more neighbors)
+    "cat_dsbc_cond",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=None, conditioned
+    "cat_dsbc_cleanup",  # categorical TI=60×60, SG=30×30, n=12, f=0.3, t=None, post_processing=3
 )
 
 # Full parameter specification for each DS case.
@@ -73,7 +81,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 8,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
     },
     "cat_dsbc_medium": {
@@ -83,7 +91,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 12,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
     },
     "cat_dsbc_large": {
@@ -93,7 +101,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 16,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
     },
     "cat_ds_medium": {
@@ -113,7 +121,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 12,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
     },
     "cat_dsbc_hiscan": {
@@ -123,7 +131,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 12,
         "scan_fraction": 0.8,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
     },
     "cat_dsbc_highk": {
@@ -133,7 +141,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 24,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
     },
     "cat_dsbc_cond": {
@@ -143,7 +151,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 12,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": True,
         "n_cond": 30,
     },
@@ -154,7 +162,7 @@ _DS_SPECS = {
         "distance": "l1",
         "n_neighbors": 12,
         "scan_fraction": 0.3,
-        "threshold": 0.0,
+        "threshold": None,
         "conditioned": False,
         "post_processing": 3,
     },
@@ -275,7 +283,7 @@ class DirectSamplingBenchmarks:
 
     Case encoding: ``{var_type}_{mode}_{size_modifier}``
       - var_type: ``cat`` (categorical) or ``cont`` (continuous)
-      - mode:     ``dsbc`` (threshold=0, DSBC best-candidate) or
+      - mode:     ``dsbc`` (threshold=None, DSBC best-candidate) or
                   ``ds`` (threshold>0, greedy DS)
       - size/mod: ``small``, ``medium``, ``large``, ``hiscan``, ``highk``,
                   ``cond``
@@ -346,11 +354,12 @@ class DirectSamplingBenchmarks:
             distance=spec["distance"],
             n_neighbors=spec["n_neighbors"],
         )
+        passes = spec.get("post_processing", 0)
         model = MPSModel(
             ti,
             scan_fraction=spec["scan_fraction"],
             threshold=spec["threshold"],
-            post_processing=spec.get("post_processing", 0),
+            post_processing=PostProcessing(passes) if passes else None,
         )
         self.ds = DirectSampling(model)
         self.grid = [np.arange(s, dtype=float) for s in spec["sg_shape"]]

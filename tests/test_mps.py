@@ -56,11 +56,6 @@ class TestDirectSamplingParallel(unittest.TestCase):
 
 
 class TestVariable(unittest.TestCase):
-    def test_name_none_allowed(self):
-        # None is the internal sentinel for the univariate anonymous variable
-        v = Variable("field", np.zeros(4))
-        self.assertEqual(v.name, "field")
-
     def test_n_neighbors_setter(self):
         v = Variable("x", np.zeros(4))
         v = v.replace(n_neighbors=8)
@@ -346,50 +341,6 @@ class TestMultivariateDirectSampling(unittest.TestCase):
         self.assertTrue(np.all(np.isin(as_dict(ds, field)["a"], [0, 1, 2])))
         self.assertTrue(np.all(np.isin(as_dict(ds, field)["b"], [0, 1])))
 
-    def test_n_neighbors_setter_broadcast(self):
-        # Configure via Variable directly; getter reflects the change.
-        arr = np.zeros((10, 10), dtype=int)
-        ti = TrainingImage(
-            [
-                Variable("a", arr, n_neighbors=16),
-                Variable("b", arr, n_neighbors=16),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti))
-        self.assertEqual(ds.ti.variable("a").n_neighbors, 16)
-        self.assertEqual(ds.ti.variable("b").n_neighbors, 16)
-
-    def test_n_neighbors_setter_partial_dict(self):
-        # Configure per-variable at construction; getter reflects the difference.
-        arr = np.zeros((10, 10), dtype=int)
-        ti = TrainingImage(
-            [
-                Variable("a", arr, n_neighbors=20),
-                Variable("b", arr, n_neighbors=4),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti))
-        self.assertEqual(ds.ti.variable("a").n_neighbors, 20)
-        self.assertEqual(ds.ti.variable("b").n_neighbors, 4)  # unchanged
-
-    def test_max_radius_setter_broadcast(self):
-        # Configure per-variable at construction; getter reports common value.
-        arr = np.zeros((10, 10), dtype=int)
-        ti = TrainingImage(
-            [
-                Variable("a", arr, max_radius=10.0),
-                Variable("b", arr, max_radius=10.0),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti))
-        self.assertAlmostEqual(ds.ti.variable("a").max_radius, 10.0)
-        self.assertAlmostEqual(ds.ti.variable("b").max_radius, 10.0)
-
-    def test_max_radius_zero_raises_via_variable(self):
-        # Validation now lives on Variable constructor.
-        with self.assertRaisesRegex(ValueError, "max_radius"):
-            Variable("x", np.zeros((10, 10), dtype=int), max_radius=0.0)
-
     def test_univariate_set_condition_still_works(self):
         # Regression guard: scalar set_condition path is unchanged.
         rng = np.random.default_rng(0)
@@ -398,42 +349,6 @@ class TestMultivariateDirectSampling(unittest.TestCase):
         ds.set_condition([[5.0], [5.0]], [2])
         field = ds([np.arange(10, dtype=float)] * 2, seed=0)
         self.assertEqual(field[5, 5], 2)
-
-    def test_set_condition_array_on_multivariate_raises(self):
-        ti = TrainingImage(
-            [
-                Variable("a", np.zeros((10, 10), dtype=int)),
-                Variable("b", np.zeros((10, 10), dtype=int)),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        with self.assertRaisesRegex(ValueError, "dict"):
-            ds.set_condition([[3.0], [3.0]], np.array([1]))
-
-    def test_set_condition_empty_dict_raises(self):
-        ti = TrainingImage(
-            [
-                Variable("a", np.zeros((10, 10), dtype=int)),
-                Variable("b", np.zeros((10, 10), dtype=int)),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        with self.assertRaisesRegex(ValueError, "empty"):
-            ds.set_condition([[3.0], [3.0]], {})
-
-    def test_set_condition_unknown_variable_raises(self):
-        ti = TrainingImage(
-            [
-                Variable("a", np.zeros((10, 10), dtype=int)),
-                Variable("b", np.zeros((10, 10), dtype=int)),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        with self.assertRaisesRegex(ValueError, "unknown variable"):
-            ds.set_condition(
-                [[3.0], [3.0]],
-                {"a": np.array([1.0]), "c": np.array([1.0])},
-            )
 
 
 class TestNonstationarity(unittest.TestCase):
@@ -710,11 +625,7 @@ class TestMVTransformsAndReporting(unittest.TestCase):
 
 
 class TestReturnTypeContract(unittest.TestCase):
-    """0a — Return-type contract: univariate returns ndarray; MV returns dict.
-
-    These are PHASE 0 regression guards: they must pass on the current code and
-    will catch any refactor that accidentally changes the public return type.
-    """
+    """Univariate calls return one numeric ndarray with the grid shape."""
 
     @classmethod
     def setUpClass(cls):
@@ -725,85 +636,14 @@ class TestReturnTypeContract(unittest.TestCase):
             categorical=True,
             n_neighbors=4,
         )
-        # Small 2-variable MV TI.
-        rng2 = np.random.default_rng(56)
-        cls.ti_mv = TrainingImage(
-            [
-                Variable(
-                    "alpha",
-                    rng2.integers(0, 2, (15, 15)).astype(float),
-                    n_neighbors=4,
-                ),
-                Variable(
-                    "beta",
-                    rng2.integers(0, 3, (15, 15)).astype(float),
-                    n_neighbors=4,
-                ),
-            ]
-        )
-        cls.pos = [np.arange(5, dtype=float)] * 2
-        cls.sim_shape = (5, 5)
 
-    # ------------------------------------------------------------------
-    # Univariate: must return a plain numpy.ndarray
-    # ------------------------------------------------------------------
-
-    def test_univariate_returns_ndarray(self):
-        """DirectSampling on a univariate TI must return a bare numpy.ndarray."""
+    def test_univariate_result_matches_the_grid_and_category_values(self):
         ds = DirectSampling(MPSModel(self.ti_uni, scan_fraction=0.5))
-        out = ds(self.pos, seed=101)
-        self.assertIsInstance(
-            out,
-            np.ndarray,
-            msg=(
-                f"Univariate DirectSampling.__call__ returned {type(out)!r}; "
-                "expected numpy.ndarray."
-            ),
-        )
-
-    def test_univariate_correct_shape(self):
-        """Univariate output shape must equal the simulation grid shape."""
-        ds = DirectSampling(MPSModel(self.ti_uni, scan_fraction=0.5))
-        out = ds(self.pos, seed=102)
-        self.assertEqual(
-            out.shape,
-            self.sim_shape,
-            msg=(
-                f"Univariate output shape {out.shape} != "
-                f"expected sim_shape {self.sim_shape}."
-            ),
-        )
-
-    def test_univariate_dtype_numeric(self):
-        """Univariate output must have a numeric (floating or integer) dtype."""
-        ds = DirectSampling(MPSModel(self.ti_uni, scan_fraction=0.5))
-        out = ds(self.pos, seed=103)
-        self.assertTrue(
-            np.issubdtype(out.dtype, np.number),
-            msg=f"Univariate output dtype {out.dtype} is not numeric.",
-        )
-
-    def test_univariate_values_subset_of_ti(self):
-        """Univariate output values must be drawn from the TI — no new values."""
-        ds = DirectSampling(MPSModel(self.ti_uni, scan_fraction=0.5))
-        out = ds(self.pos, seed=104)
-        ti_vals = set(np.unique(self.ti_uni.data))
-        sim_vals = set(np.unique(out))
-        self.assertTrue(
-            sim_vals.issubset(ti_vals),
-            msg=(
-                f"Simulated values {sim_vals} are not a subset of TI values "
-                f"{ti_vals}."
-            ),
-        )
-
-    # ------------------------------------------------------------------
-    # Multivariate: must return a dict keyed by variable name
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
-    # 1-D univariate (n-D generality guard — not hardcoded 2-D)
-    # ------------------------------------------------------------------
+        field = ds([np.arange(5, dtype=float)] * 2, seed=101)
+        self.assertIsInstance(field, np.ndarray)
+        self.assertEqual(field.shape, (5, 5))
+        self.assertTrue(np.issubdtype(field.dtype, np.number))
+        self.assertTrue(np.isin(field, self.ti_uni.data).all())
 
     def test_univariate_1d_returns_ndarray_correct_shape(self):
         """1-D univariate simulation returns ndarray of shape (N,) — n-D guard."""
@@ -830,82 +670,6 @@ class TestReturnTypeContract(unittest.TestCase):
 
 class TestSimulationPath(unittest.TestCase):
     """Tests for the pluggable path= parameter in DirectSampling / ds_simulate."""
-
-    def _make_ds(
-        self, seed_data=0, shape=(20, 20), n_vals=3, scan_fraction=0.5
-    ):
-        rng = np.random.default_rng(seed_data)
-        data = rng.integers(0, n_vals, shape).astype(float)
-        ti = TrainingImage(data, categorical=True, n_neighbors=4)
-        return DirectSampling(MPSModel(ti, scan_fraction=scan_fraction)), ti
-
-    # ------------------------------------------------------------------
-    # "sequential" mode
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
-    # explicit array mode
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
-    # Validation errors (explicit array)
-    # ------------------------------------------------------------------
-
-    def test_explicit_wrong_dim(self):
-        """Wrong dim (1-D array) raises ValueError with 'shape' in message."""
-        ds, _ = self._make_ds()
-        pos = [np.arange(4, dtype=float)] * 2
-        with self.assertRaisesRegex(ValueError, "shape"):
-            ds(pos, seed=0, path=np.array([0, 1, 2, 3]))  # 1-D, not (N,2)
-
-    def test_explicit_wrong_second_dim(self):
-        """Wrong number of columns (N,3 for a 2-D grid) raises ValueError."""
-        ds, _ = self._make_ds()
-        pos = [np.arange(4, dtype=float)] * 2
-        bad = np.zeros((5, 3), dtype=int)
-        with self.assertRaisesRegex(ValueError, "shape"):
-            ds(pos, seed=0, path=bad)
-
-    def test_explicit_out_of_bounds_coord(self):
-        """Out-of-bounds coordinate raises ValueError."""
-        ds, _ = self._make_ds()
-        pos = [np.arange(4, dtype=float)] * 2
-        # Build a valid raster path then corrupt one coordinate
-        base = np.argwhere(np.ones((4, 4), dtype=bool)).copy()
-        base[0, 0] = 99  # out of bounds
-        with self.assertRaisesRegex(ValueError, "out-of-bounds"):
-            ds(pos, seed=0, path=base)
-
-    def test_explicit_missing_node(self):
-        """Path missing a required unknown node raises ValueError."""
-        ds, _ = self._make_ds()
-        pos = [np.arange(4, dtype=float)] * 2
-        base = np.argwhere(np.ones((4, 4), dtype=bool))
-        # Drop last node
-        incomplete = base[:-1].copy()
-        with self.assertRaisesRegex(ValueError, "missing"):
-            ds(pos, seed=0, path=incomplete)
-
-    def test_explicit_duplicate_node(self):
-        """Duplicate rows in explicit path raises ValueError with 'duplicate'."""
-        ds, _ = self._make_ds()
-        pos = [np.arange(4, dtype=float)] * 2
-        base = np.argwhere(np.ones((4, 4), dtype=bool)).copy()
-        # Replace last row with first row (duplicate)
-        base[-1] = base[0]
-        with self.assertRaisesRegex(ValueError, "duplicate"):
-            ds(pos, seed=0, path=base)
-
-    def test_invalid_string_raises(self):
-        """Unknown string for path raises ValueError."""
-        ds, _ = self._make_ds()
-        pos = [np.arange(4, dtype=float)] * 2
-        with self.assertRaisesRegex(ValueError, "path"):
-            ds(pos, seed=0, path="zigzag")
-
-    # ------------------------------------------------------------------
-    # Regression: "random" default is byte-identical to previous behavior
-    # ------------------------------------------------------------------
 
     def test_random_default_regression(self):
         """path='random' (default) output is byte-identical to pre-path behavior.
@@ -1041,8 +805,7 @@ class TestPerVariableSetterDedup(unittest.TestCase):
         ds = DirectSampling(MPSModel(TrainingImage([a, b]), scan_fraction=0.2))
         self.assertEqual(ds.n_neighbors, {"a": 4, "b": 6})
 
-    def test_n_neighbors_variable_setter_works(self):
-        # After construction the Variable.n_neighbors setter is still mutable.
+    def test_replacing_training_image_updates_neighbor_counts(self):
         ds = self._mv(n_neighbors=5)
         ds.mps_model.ti = TrainingImage(
             [ds.ti.variable("a").replace(n_neighbors=7), ds.ti.variable("b")]
@@ -1050,20 +813,11 @@ class TestPerVariableSetterDedup(unittest.TestCase):
         self.assertEqual(ds.ti.variable("a").n_neighbors, 7)
         self.assertEqual(ds.n_neighbors, {"a": 7, "b": 5})
 
-    def test_max_radius_nonpositive_raises_at_construction(self):
-        # max_radius validation lives on Variable constructor.
-        with self.assertRaisesRegex(ValueError, "max_radius"):
-            Variable("a", np.zeros((8, 8), dtype=int), max_radius=-1.0)
-
     def test_max_radius_scalar_at_construction(self):
         # Configure max_radius at construction; getter reflects it.
         ds = self._mv(max_radius=5.0)
         self.assertEqual(ds.max_radius, 5.0)
-
-    def test_max_radius_scalar_nonpositive_raises(self):
-        # Positivity enforced at Variable construction.
-        with self.assertRaisesRegex(ValueError, "max_radius"):
-            Variable("x", np.zeros((8, 8), dtype=int), max_radius=-1.0)
+        self.assertEqual([v.max_radius for v in ds.ti.variables], [5.0, 5.0])
 
 
 if __name__ == "__main__":

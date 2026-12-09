@@ -298,11 +298,10 @@ class DirectSampling(Field):
     ):
         """Generate the spatial random field via Direct Sampling.
 
-        For a univariate training image the field is saved as ``self.field``
-        and is also returned. For a multivariate training image no single
-        ``self.field`` is set — each variable is stored under its own name
-        (accessible via ``self[variable]`` / :attr:`all_fields`) and a
-        ``{variable: numpy.ndarray}`` tuple is returned.
+        A univariate call returns one array and stores it as ``self.field`` by
+        default. A multivariate call returns a tuple of arrays in training-image
+        declaration order and stores each array under its variable name by
+        default. Use ``store`` to choose other names or disable storage.
 
         Parameters
         ----------
@@ -950,8 +949,9 @@ class DirectSampling(Field):
     def n_neighbors(self):
         """:class:`int` or :class:`dict`: n_neighbors per variable (scalar if all equal).
 
-        Read-only. Configure on the :class:`Variable` (``ti.variable(name).n_neighbors = …``)
-        or at :class:`TrainingImage` construction.
+        Read-only. Set neighbor counts when constructing the variables or training
+        image. To update a count, use ``Variable.replace(n_neighbors=...)``,
+        rebuild the training image, and assign it to ``model.ti``.
         """
         return self._collapse_per_var("n_neighbors")
 
@@ -962,7 +962,10 @@ class DirectSampling(Field):
 
     @property
     def threshold(self):
-        """:class:`float`: Distance threshold (0.0 → DSBC mode). Read-only; set on the MPSModel."""
+        """float or None: Distance threshold, with None selecting best-candidate mode.
+
+        Read-only on the sampler. Set it on the MPSModel.
+        """
         return self._mps_model.threshold
 
     @property

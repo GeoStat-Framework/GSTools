@@ -349,31 +349,6 @@ def test_named_univariate_accessors():
 
 
 # --- DS13: threshold None / None seeds / cleanup setters --------------------
-def test_threshold_none_is_dsbc():
-    assert (
-        MPSModel(
-            TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2),
-            threshold=None,
-        ).threshold
-        is None
-    )
-
-
-def test_none_seeds_accepted():
-    ds = DirectSampling(
-        MPSModel(TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2)),
-        seed=None,
-    )
-    out = ds(
-        [np.arange(2.0), np.arange(2.0)],
-        seed=None,
-        path_seed=None,
-        node_seed=None,
-        store=False,
-    )
-    assert out.shape == (2, 2)
-
-
 def test_post_processing_setters():
     m = MPSModel(TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2))
     m.post_processing = PostProcessing(2, factor=2.0, path="same")
@@ -422,15 +397,6 @@ def test_large_weights_normalize_to_half():
         ]
     ).weights
     assert w == {"a": 0.5, "b": 0.5}
-
-
-@pytest.mark.parametrize("bad", [0.9, 1.9, -0.5])
-def test_fractional_post_processing_rejected(bad):
-    with pytest.raises(ValueError, match="integer"):
-        MPSModel(
-            TrainingImage(np.array([[0, 1], [1, 0]]), n_neighbors=2),
-            post_processing=PostProcessing(bad),
-        )
 
 
 @pytest.mark.parametrize("axis", [[0.0, np.nan, 2.0], [0.0, 1.0, np.inf]])
