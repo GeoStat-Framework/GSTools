@@ -336,16 +336,6 @@ class DirectSamplingBenchmarks:
         Skips when benchmarking a gstools commit that predates gstools.mps.
         """
         _check_mps_available()
-        import gstools.config as _cfg
-
-        # MPS is Rust-only; the single "core" backend runs the Rust engine.
-        try:
-            import gstools_core  # noqa: F401
-        except ImportError:
-            raise NotImplementedError(
-                "gstools_core not installed; MPS benchmark skipped."
-            )
-        _cfg.USE_GSTOOLS_CORE = True
 
         spec = _DS_SPECS[case]
         ti = TrainingImage(

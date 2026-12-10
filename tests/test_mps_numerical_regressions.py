@@ -107,98 +107,78 @@ def test_variation_common_support_paste(post_processing):
 
 
 # --- DS05: invalid native input raises instead of aborting ------------------
+def native_one_cell(path_coordinate=0, fallback=0.0):
+    return dict(
+        training=dict(
+            rows=np.array([[0.0, 1.0]]),
+            shape=np.array([2], np.int64),
+            ranges=np.array([1.0]),
+            zones=None,
+        ),
+        grid=dict(
+            shape=np.array([1], np.int64),
+            fields=np.array([[np.nan]]),
+            conditioned=np.array([[0]], np.uint8),
+            active_mask=None,
+        ),
+        path=dict(
+            coords=np.array([[path_coordinate]], np.int64),
+            lag_matrices=None,
+            u_start=np.array([0.0]),
+            u_fallback=np.array([[fallback]]),
+            domain=np.zeros(1, np.int64),
+        ),
+        offsets=np.array([[-1], [1]], np.int64),
+        variables=dict(
+            configs=[
+                dict(
+                    n_neighbors=2,
+                    max_radius=None,
+                    weight=1.0,
+                    metric={"kind": "categorical"},
+                    distance_power=0.0,
+                    cond_weight=1.0,
+                )
+            ],
+            penalty=np.empty(0),
+        ),
+        search=dict(
+            threshold=0.0,
+            scan_fraction=1.0,
+            random_scan=False,
+            partial_boundary=False,
+            num_threads=1,
+        ),
+    )
+
+
 def test_out_of_bounds_path_raises():
     import gstools_core as core
 
-    base = dict(
-        ti=np.array([[0.0, 1.0]]),
-        ti_shape=np.array([2], np.int64),
-        initial_fields=np.array([[np.nan]]),
-        conditioned=np.array([[0]], np.uint8),
-        sim_shape=np.array([1], np.int64),
-        path=np.array([[5]], np.int64),  # out of bounds
-        lag_matrices=np.empty((0, 1, 1)),
-        u_start=np.array([0.0]),
-        u_fallback=np.array([[0.0]]),
-        offsets=np.array([[-1], [1]], np.int64),
-        n_neighbors=np.array([2], np.int64),
-        max_radius=np.array([np.nan]),
-        variable_weights=np.array([1.0]),
-        metric_kinds=np.array([0], np.int64),
-        has_nan=np.array([0], np.uint8),
-        d_max=np.array([1.0]),
-        p_norm=np.array([1.0]),
-        penalty_flat=np.empty(0),
-        penalty_offsets=np.zeros(1, np.int64),
-        penalty_ncat=np.zeros(1, np.int64),
-        threshold=0.0,
-        scan_fraction=1.0,
-        random_scan=False,
-        distance_power=np.zeros(1),
-        cond_weight=np.ones(1),
-        partial_boundary=False,
-        num_threads=1,
-        zone_ti=np.empty((1, 0)),
-        zone_offsets=np.array([0], np.int64),
-        zone_shapes=np.empty((0, 1), np.int64),
-        zone_d_max=np.empty((0, 1)),
-        node_domain=np.zeros(1, np.int64),
-    )
     with pytest.raises(ValueError):
-        core.mps_simulate(**base)
+        core.mps_simulate(**native_one_cell(path_coordinate=5))
 
 
 def test_fallback_uniform_one_raises():
     import gstools_core as core
 
-    base = dict(
-        ti=np.array([[0.0, 1.0]]),
-        ti_shape=np.array([2], np.int64),
-        initial_fields=np.array([[np.nan]]),
-        conditioned=np.array([[0]], np.uint8),
-        sim_shape=np.array([1], np.int64),
-        path=np.array([[0]], np.int64),
-        lag_matrices=np.empty((0, 1, 1)),
-        u_start=np.array([0.0]),
-        u_fallback=np.array([[1.0]]),  # 1.0 is outside [0, 1)
-        offsets=np.array([[-1], [1]], np.int64),
-        n_neighbors=np.array([2], np.int64),
-        max_radius=np.array([np.nan]),
-        variable_weights=np.array([1.0]),
-        metric_kinds=np.array([0], np.int64),
-        has_nan=np.array([0], np.uint8),
-        d_max=np.array([1.0]),
-        p_norm=np.array([1.0]),
-        penalty_flat=np.empty(0),
-        penalty_offsets=np.zeros(1, np.int64),
-        penalty_ncat=np.zeros(1, np.int64),
-        threshold=0.0,
-        scan_fraction=1.0,
-        random_scan=False,
-        distance_power=np.zeros(1),
-        cond_weight=np.ones(1),
-        partial_boundary=False,
-        num_threads=1,
-        zone_ti=np.empty((1, 0)),
-        zone_offsets=np.array([0], np.int64),
-        zone_shapes=np.empty((0, 1), np.int64),
-        zone_d_max=np.empty((0, 1)),
-        node_domain=np.zeros(1, np.int64),
-    )
     with pytest.raises(ValueError):
-        core.mps_simulate(**base)
+        core.mps_simulate(**native_one_cell(fallback=1.0))
 
 
 def test_dist_block_negative_index_raises():
     import gstools_core as core
 
     with pytest.raises(ValueError):
-        core.mps_dist_block_cat(
-            np.array([0.0]),
+        core.mps_dist_block(
+            {
+                "values": np.array([0.0]),
+                "lags": np.array([0], np.int64),
+                "weights": np.array([1.0]),
+            },
             np.array([0.0]),
             np.array([-1], np.int64),
-            np.array([0], np.int64),
-            np.array([1.0]),
+            {"kind": "categorical"},
         )
 
 

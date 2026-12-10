@@ -319,3 +319,41 @@ def test_extended_precision_data_cannot_be_silently_rounded():
         TrainingImage(
             np.array([0, extra_bit], dtype=np.longdouble), categorical=False
         )
+
+
+def test_flat_api8_signature_is_rejected():
+    core = types.SimpleNamespace(**vars(_core._gstools_core))
+    core.mps_simulate = lambda ti, ti_shape: None
+    with pytest.raises(ImportError, match="grouped MPS API 8 signature"):
+        _core._validate_grouped_schema(core)
+
+
+def test_block_distance_signature_is_checked():
+    core = types.SimpleNamespace(**vars(_core._gstools_core))
+    core.mps_dist_block = lambda de_sim, ti_flat, base_flat: None
+    with pytest.raises(ImportError, match="grouped MPS API 8 signature"):
+        _core._validate_grouped_schema(core)
+
+
+def test_core_without_block_distance_export_is_rejected():
+    fake = types.ModuleType("gstools_core")
+    for name in _core._REQUIRED_EXPORTS:
+        if name != "mps_dist_block":
+            setattr(fake, name, getattr(_core._gstools_core, name))
+    fake.mps_dist_block_cat = lambda *args: None
+    fake.__version__ = "1.4.0"
+    saved = {
+        name: sys.modules.get(name)
+        for name in ("gstools_core", "gstools.mps._core")
+    }
+    try:
+        sys.modules["gstools_core"] = fake
+        sys.modules.pop("gstools.mps._core", None)
+        with pytest.raises(ImportError, match="missing MPS exports: mps_dist_block"):
+            importlib.import_module("gstools.mps._core")
+    finally:
+        for name, module in saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module

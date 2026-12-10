@@ -42,18 +42,18 @@ def _training_data(shape=(32, 32)):
 
 
 @pytest.mark.parametrize(
-    ("distance", "reference", "export", "categorical"),
+    ("distance", "reference", "metric", "categorical"),
     [
-        ("categorical", vec_categorical_dist, "mps_dist_block_cat", True),
-        ("l1", vec_l1_dist, "mps_dist_block_l1", False),
-        ("l2", vec_l2_dist, "mps_dist_block_l2", False),
-        ("lp", vec_lp_dist, "mps_dist_block_lp", False),
-        ("variation", vec_variation_dist, "mps_dist_block_variation", False),
+        ("categorical", vec_categorical_dist, {"kind": "categorical"}, True),
+        ("l1", vec_l1_dist, {"kind": "lp", "p": 1.0}, False),
+        ("l2", vec_l2_dist, {"kind": "lp", "p": 2.0}, False),
+        ("lp", vec_lp_dist, {"kind": "lp", "p": 3.0}, False),
+        ("variation", vec_variation_dist, {"kind": "variation", "p": 2.0}, False),
     ],
 )
 @pytest.mark.parametrize("masked", [False, True])
 def test_distance_exports_match_independent_reference(
-    distance, reference, export, categorical, masked
+    distance, reference, metric, categorical, masked
 ):
     rng = np.random.default_rng(20260809)
     n_lags, n_candidates = 8, 17
@@ -70,50 +70,35 @@ def test_distance_exports_match_independent_reference(
     if masked:
         candidates[rng.random(candidates.shape) < 0.2] = np.nan
         candidates[0] = np.nan
-        export += "_masked"
     weights = rng.random(n_lags)
     weights /= weights.sum()
     base = np.arange(n_candidates, dtype=np.int64) * n_lags
     lags = np.arange(n_lags, dtype=np.int64)
     d_max = 4.0
-    p = 3.0 if distance == "lp" else 2.0
     if categorical:
         expected = reference(data_event, candidates, weights, has_nan=masked)
-        args = (data_event, candidates.ravel(), base, lags, weights)
     elif distance == "lp":
         expected = reference(
-            data_event, candidates, weights, d_max, p, has_nan=masked
+            data_event, candidates, weights, d_max, metric["p"], has_nan=masked
         )
-        args = (data_event, candidates.ravel(), base, lags, weights, d_max, p)
     elif distance == "variation":
         expected = reference(
-            data_event, candidates, weights, d_max, p=p, has_nan=masked
+            data_event, candidates, weights, d_max, p=metric["p"], has_nan=masked
         )
-        args = (data_event, candidates.ravel(), base, lags, weights, d_max, p)
     else:
         expected = reference(
             data_event, candidates, weights, d_max, has_nan=masked
         )
-        args = (data_event, candidates.ravel(), base, lags, weights, d_max)
-    np.testing.assert_allclose(
-        getattr(gstools_core, export)(*args), expected, rtol=1e-12, atol=1e-13
+    event = {"values": data_event, "lags": lags, "weights": weights}
+    got = gstools_core.mps_dist_block(
+        event,
+        candidates.ravel(),
+        base,
+        metric,
+        masked=masked,
+        d_max=None if categorical else d_max,
     )
-
-
-def test_rayon_categorical_export_matches_serial():
-    rng = np.random.default_rng(1701)
-    n_lags, n_candidates = 8, 4097
-    data_event = rng.integers(0, 4, n_lags).astype(float)
-    candidates = rng.integers(0, 4, (n_candidates, n_lags)).astype(float)
-    base = np.arange(n_candidates, dtype=np.int64) * n_lags
-    lags = np.arange(n_lags, dtype=np.int64)
-    weights = rng.random(n_lags)
-    weights /= weights.sum()
-    args = (data_event, candidates.ravel(), base, lags, weights)
-    np.testing.assert_array_equal(
-        gstools_core.mps_dist_block_cat_rayon(*args),
-        gstools_core.mps_dist_block_cat(*args),
-    )
+    np.testing.assert_allclose(got, expected, rtol=1e-12, atol=1e-13)
 
 
 @pytest.mark.parametrize(

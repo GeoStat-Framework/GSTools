@@ -1,7 +1,7 @@
 """NumPy reference distances for MPS tests (test-only oracle).
 
 These pure-NumPy implementations serve as independent oracles for the
-production Rust kernels (``gstools_core.mps_dist_block_*``). They remain in the
+production Rust kernels (``gstools_core.mps_dist_block``). They remain in the
 test suite so expected values do not share the implementation under test.
 """
 

@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import pytest
 from mps_fixtures import as_dict
 
 import gstools as gs
@@ -449,9 +450,11 @@ class TestPostProcessingPass(unittest.TestCase):
         ) as cleanup:
             self._run(post=PostProcessing(1, factor=0.5))
         cleanup.assert_called_once()
-        args = cleanup.call_args.args
-        np.testing.assert_array_equal(args[10], [16])
-        self.assertEqual(args[21], 0.5)
+        kwargs = cleanup.call_args.kwargs
+        np.testing.assert_array_equal(
+            [c["n_neighbors"] for c in kwargs["variables"]["configs"]], [16]
+        )
+        self.assertEqual(kwargs["search"]["scan_fraction"], 0.5)
 
     def test_conditioning_preserved_exactly(self):
         cond = (([2.0, 10.0, 21.0], [3.0, 15.0, 8.0]), [1.0, 0.0, 1.0])
@@ -490,12 +493,26 @@ class TestPostProcessingPass(unittest.TestCase):
         with main_spy as main, cleanup_spy as cleanup:
             self._run(post=PostProcessing(2, factor=2.0))
         main.assert_called_once()
-        np.testing.assert_array_equal(main.call_args.args[10], [8])
-        self.assertEqual(main.call_args.args[21], 0.25)
+        np.testing.assert_array_equal(
+            [
+                c["n_neighbors"]
+                for c in main.call_args.kwargs["variables"]["configs"]
+            ],
+            [8],
+        )
+        self.assertEqual(
+            main.call_args.kwargs["search"]["scan_fraction"], 0.25
+        )
         self.assertEqual(cleanup.call_count, 2)
         for call in cleanup.call_args_list:
-            np.testing.assert_array_equal(call.args[10], [4])
-            self.assertEqual(call.args[21], 0.125)
+            np.testing.assert_array_equal(
+                [
+                    c["n_neighbors"]
+                    for c in call.kwargs["variables"]["configs"]
+                ],
+                [4],
+            )
+            self.assertEqual(call.kwargs["search"]["scan_fraction"], 0.125)
 
     def test_multivariate_joint_subset(self):
         a = self.ti_data
@@ -685,3 +702,17 @@ class TestPostProcessingSetup(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64, np.float64])
+def test_explicit_path_checks_bounds_before_narrowing(dtype):
+    from gstools.mps.simulate import _build_path
+
+    unknown = np.ones(2, dtype=bool)
+    rng = np.random.RandomState(9)
+    with pytest.raises(ValueError, match="out-of-bounds"):
+        _build_path(unknown, np.array([[2**32], [1]], dtype=dtype), rng, (2,))
+    np.testing.assert_array_equal(
+        _build_path(unknown, np.array([[1.0], [0.0]]), rng, (2,)),
+        np.array([[1], [0]], dtype=np.intp),
+    )

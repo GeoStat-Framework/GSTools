@@ -460,7 +460,7 @@ Requirements
 - `pyevtk >= 1.1.1 <https://github.com/pyscience-projects/pyevtk>`_
 - `meshio >= 5.1.0 <https://github.com/nschloe/meshio>`_
 - `GSTools-Core >= 1.4.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
-  with MPS API 8 for Direct Sampling
+  with MPS interface revision 8 for Direct Sampling
 
 
 Optional

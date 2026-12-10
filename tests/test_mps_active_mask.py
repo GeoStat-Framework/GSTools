@@ -188,7 +188,7 @@ def test_native_mask_validation_without_interpreter_abort(monkeypatch):
     ):
 
         def invalid_native(*args, **kwargs):
-            kwargs["active_mask"] = mask
+            kwargs["grid"] = dict(kwargs["grid"], active_mask=mask)
             return native(*args, **kwargs)
 
         monkeypatch.setattr(engine, "_mps_simulate_gsc", invalid_native)

@@ -5,8 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import gstools.config as gs_config
-
 MODULE_PATH = Path(__file__).parents[1] / "benchmarks" / "benchmark_mps.py"
 SPEC = importlib.util.spec_from_file_location(
     "mps_benchmark_api_tests", MODULE_PATH
@@ -33,8 +31,7 @@ def test_mps_training_image_benchmark_setup(case, ti_benchmark_data):
 
 
 @pytest.mark.parametrize("case", SUITE.DS_CASES)
-def test_mps_simulation_benchmark_setup(case, ds_benchmark_data, monkeypatch):
-    monkeypatch.setattr(gs_config, "USE_GSTOOLS_CORE", True, raising=False)
+def test_mps_simulation_benchmark_setup(case, ds_benchmark_data):
     bench = SUITE.DirectSamplingBenchmarks()
     bench.setup(ds_benchmark_data, case, "core")
     if case in {"cat_dsbc_small", "cat_dsbc_cleanup"}:

@@ -1,7 +1,7 @@
 """Node-weight computation for MPS pattern comparison.
 
 The vectorized pattern distances themselves (categorical / L1 / L2 / Lp /
-variation) are computed by the Rust backend (``gstools_core.mps_dist_block_*``);
+variation) are computed by the Rust backend (``gstools_core.mps_dist_block``);
 this module keeps only the shared spatial-decay weighting used to build a data
 event.
 """

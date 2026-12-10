@@ -42,7 +42,7 @@ byte-identical reproducibility checks, keep ``--num-threads 1`` and add
     places: GSTools currently has one global threshold instead of separate
     facies/trend thresholds. The legacy CLI default simulates rectangular
     layers, retaining the historical workload. Pass ``--active-mask`` for the
-    separately versioned ABI-8 active-cell workflow: inactive cells are never
+    separately versioned native active-cell workflow: inactive cells are never
     simulated or used as neighbors. Mapping and rotation assumptions still
     require qualification; an active mask alone does not validate the geology.
 """

@@ -32,9 +32,9 @@ Candidate selection
 -------------------
 
 ``threshold=None`` is the default best-candidate (DSBC) mode. Python maps
-``None`` to the native API 8 value ``0.0``. DS returns the lowest-distance
-selectable candidate examined within the scan budget; it can stop at an exact
-zero distance because no smaller nonnegative distance exists. This does not
+``None`` to the native value ``0.0``. DS returns the lowest-distance selectable
+candidate examined within the scan budget; it can stop at an exact zero
+distance because no smaller nonnegative distance exists. This does not
 require an exact match and does not imply a full-TI search. Ties retain the first
 minimum encountered.
 
@@ -229,7 +229,22 @@ radius. Disconnected components farther apart than the search radius do not
 exchange event values. Grid-index distance and transformed-coordinate units
 remain unchanged.
 
-The paired Python/Core implementation requires MPS native ABI 8. Development
-Core versions sharing the package version are distinguished by ABI and binary
-hash, not by version number alone. When benchmarking, report the active mask
-and active cell count so readers can identify the workload.
+When benchmarking, report the active mask and active cell count so readers
+can identify the workload.
+
+Native interface
+----------------
+
+The native simulation and cleanup calls accept six named groups containing the
+training images, grid, path, offsets, variable settings, and search controls.
+GSTools prepares the random draws and the effective cleanup overrides. The
+grouped native interface is private to the paired implementation.
+
+The native calls read their NumPy inputs in place instead of copying them.
+Other Python threads wait while a call runs, and no thread may modify those
+input arrays until the call returns. Each call returns a new output array.
+
+The paired Python/Core implementation requires revision 8 of the MPS native
+interface. Development Core versions that share a package version are
+distinguished by the interface revision and binary hash, not by version
+number alone.

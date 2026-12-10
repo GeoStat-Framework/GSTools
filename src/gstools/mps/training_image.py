@@ -15,20 +15,8 @@ import warnings
 
 import numpy as np
 
-# MPS block-distance kernels come from gstools.mps._core, which checks the
-# installed gstools_core package and its supported MPS API revision.
-from gstools.mps._core import (
-    mps_dist_block_cat,
-    mps_dist_block_cat_masked,
-    mps_dist_block_l1,
-    mps_dist_block_l1_masked,
-    mps_dist_block_l2,
-    mps_dist_block_l2_masked,
-    mps_dist_block_lp,
-    mps_dist_block_lp_masked,
-    mps_dist_block_variation,
-    mps_dist_block_variation_masked,
-)
+# gstools.mps._core checks the installed gstools_core MPS interface.
+from gstools.mps._core import mps_dist_block
 from gstools.mps._validation import _validate_real_data, exact_count
 from gstools.mps.distance import compute_node_weights
 
@@ -876,12 +864,11 @@ class TrainingImage:
             variation scores lie in [0, 1]. Lp scores can exceed one for SG
             values outside the TI range. No comparable masked weight gives inf.
         """
-        # Route to the Rust block-distance kernels. The kernels normally gather
-        # candidates from a flat TI via base + lag indices; here `all_de_ti` is
-        # already a materialized (max_scan, n) block, so we present it as a flat
-        # "TI" with row-start bases and column-index lags — kernel[i, j] then
-        # reads all_de_ti[i, j]. Same maths as the former Python vec_*_dist,
-        # computed in Rust. Dispatch order: categorical > l1 > l2 > lp > variation.
+        # The Rust block distance gathers candidates from a flat TI via base +
+        # lag indices. `all_de_ti` is already a materialized (max_scan, n)
+        # block, so it is passed as a flat "TI" with row-start bases and
+        # column-index lags: entry [i, j] reads all_de_ti[i, j]. Metric
+        # precedence: categorical, then Lp, then variation.
         de = np.asarray(de_sim, dtype=np.float64)
         block = np.ascontiguousarray(all_de_ti, dtype=np.float64)
         m, n = block.shape
@@ -909,27 +896,22 @@ class TrainingImage:
                 )
             return total
         if categorical:
-            kernel = (
-                mps_dist_block_cat_masked if has_nan else mps_dist_block_cat
+            metric = {"kind": "categorical"}
+        elif p_norm is not None:
+            metric = {"kind": "lp", "p": float(p_norm)}
+        else:
+            metric = {"kind": "variation", "p": float(vp_norm)}
+        event = {"values": de, "lags": lags, "weights": w}
+        return np.asarray(
+            mps_dist_block(
+                event,
+                ti_flat,
+                base,
+                metric,
+                masked=bool(has_nan),
+                d_max=None if categorical else d_max,
             )
-            return np.asarray(kernel(de, ti_flat, base, lags, w))
-        if p_norm == 1.0:
-            kernel = mps_dist_block_l1_masked if has_nan else mps_dist_block_l1
-            return np.asarray(kernel(de, ti_flat, base, lags, w, d_max))
-        if p_norm == 2.0:
-            kernel = mps_dist_block_l2_masked if has_nan else mps_dist_block_l2
-            return np.asarray(kernel(de, ti_flat, base, lags, w, d_max))
-        if p_norm is not None:
-            kernel = mps_dist_block_lp_masked if has_nan else mps_dist_block_lp
-            return np.asarray(
-                kernel(de, ti_flat, base, lags, w, d_max, p_norm)
-            )
-        kernel = (
-            mps_dist_block_variation_masked
-            if has_nan
-            else mps_dist_block_variation
         )
-        return np.asarray(kernel(de, ti_flat, base, lags, w, d_max, vp_norm))
 
     def adjust_value(self, ti_val, data_event_sim, data_event_ti, var=None):
         """Adjust matched TI value before assignment to SG.

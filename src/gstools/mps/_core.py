@@ -9,26 +9,19 @@ modes — core missing, or an older core without the MPS exports.
 The package declares Core as a mandatory dependency. The MPS interface gate
 additionally rejects stale or incompatible local binaries even when their
 package metadata reports a suitable version.
+
+The kernels read their NumPy inputs in place. Do not modify those arrays
+from another thread until the call returns.
 """
+
+from inspect import signature
 
 from packaging.version import InvalidVersion, Version
 
 _REQUIRED_EXPORTS = (
     "mps_simulate",
-    "mps_dist_block_cat",
-    "mps_dist_block_cat_masked",
-    "mps_dist_block_cat_rayon",
-    "mps_dist_block_l1",
-    "mps_dist_block_l1_masked",
-    "mps_dist_block_l2",
-    "mps_dist_block_l2_masked",
-    "mps_dist_block_lp",
-    "mps_dist_block_lp_masked",
-    "mps_dist_block_variation",
-    "mps_dist_block_variation_masked",
-    "mps_scan_node",
-    "mps_scan_node_cat",
     "mps_cleanup_pass",
+    "mps_dist_block",
     "mps_api_version",
 )
 _MIN_VERSION = Version("1.4.0")
@@ -37,6 +30,26 @@ _MIN_VERSION = Version("1.4.0")
 # exports ``mps_api_version()`` and we gate on it. Bump in lockstep with the
 # Rust ``mps_api_version_py`` whenever an MPS entry-point signature changes.
 _REQUIRED_MPS_API = 8
+_ENGINE_PARAMETERS = (
+    "training",
+    "grid",
+    "path",
+    "offsets",
+    "variables",
+    "search",
+)
+_GROUPED_PARAMETERS = {
+    "mps_simulate": _ENGINE_PARAMETERS,
+    "mps_cleanup_pass": _ENGINE_PARAMETERS,
+    "mps_dist_block": (
+        "event",
+        "ti",
+        "bases",
+        "metric",
+        "masked",
+        "d_max",
+    ),
+}
 _MSG = "GSTools MPS requires gstools-core>=1.4.0 with MPS support"
 
 
@@ -81,20 +94,26 @@ if type(_found_api) is not int or _found_api != _REQUIRED_MPS_API:
         "source (maturin build --release) and reinstall it."
     )
 
+
+def _validate_grouped_schema(core):
+    """Reject Core builds whose MPS signatures differ from this frontend."""
+    for name, expected in _GROUPED_PARAMETERS.items():
+        try:
+            actual = tuple(signature(getattr(core, name)).parameters)
+        except (TypeError, ValueError):
+            actual = ()
+        if actual != expected:
+            raise ImportError(
+                f"{_MSG}: expected the grouped MPS API 8 signature for {name}. "
+                "Rebuild gstools-core from the matching source "
+                "(maturin build --release) and reinstall it."
+            )
+
+
+_validate_grouped_schema(_gstools_core)
+
 # Re-export the validated kernels so the MPS modules import them from here.
 mps_simulate = _gstools_core.mps_simulate
-mps_dist_block_cat = _gstools_core.mps_dist_block_cat
-mps_dist_block_cat_masked = _gstools_core.mps_dist_block_cat_masked
-mps_dist_block_cat_rayon = _gstools_core.mps_dist_block_cat_rayon
-mps_dist_block_l1 = _gstools_core.mps_dist_block_l1
-mps_dist_block_l1_masked = _gstools_core.mps_dist_block_l1_masked
-mps_dist_block_l2 = _gstools_core.mps_dist_block_l2
-mps_dist_block_l2_masked = _gstools_core.mps_dist_block_l2_masked
-mps_dist_block_lp = _gstools_core.mps_dist_block_lp
-mps_dist_block_lp_masked = _gstools_core.mps_dist_block_lp_masked
-mps_dist_block_variation = _gstools_core.mps_dist_block_variation
-mps_dist_block_variation_masked = _gstools_core.mps_dist_block_variation_masked
-mps_scan_node = _gstools_core.mps_scan_node
-mps_scan_node_cat = _gstools_core.mps_scan_node_cat
 mps_cleanup_pass = _gstools_core.mps_cleanup_pass
+mps_dist_block = _gstools_core.mps_dist_block
 mps_api_version = _gstools_core.mps_api_version

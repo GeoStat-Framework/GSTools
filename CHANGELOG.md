@@ -31,7 +31,7 @@ All notable changes to **GSTools** will be documented in this file.
   - add true active simulation masks through `MPSModel(active_mask=...)` and
     `ds_simulate(active_mask=...)`; inactive cells remain NaN and are excluded
     from simulation, neighborhood events, scheduling, and cleanup. Conditions
-    outside the mask are rejected. This requires paired Core MPS ABI 8
+    outside the mask are rejected. This requires MPS interface revision 8 in GSTools-Core
   - remove the Python node scheduler and per-node progress callback; all MPS
     simulations now run through the complete Rust engine
   - exact categorical golden fields should be generated with the Rust engine;
