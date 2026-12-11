@@ -19,8 +19,7 @@ def trend(*xyz):
 class TestLocalKrige(unittest.TestCase):
     def setUp(self):
         # GSTools-Core's local kriging currently only supports these
-        # covariance models (see krige.local._cov_model_to_json / the
-        # Rust CovModelSpec)
+        # covariance models (see krige.local._cov_model_to_core)
         self.cov_models = [gs.Gaussian, gs.Exponential]
         self.dims = range(1, 4)
         self.data = np.array(
