@@ -403,11 +403,10 @@ class Krige(Field):
         ext_drift = self._pre_ext_drift(pnt_cnt, ext_drift)
         # drift functions need the anisotropic and rotated positions
         pos = self.model.anisometrize(iso_pos) if self.int_drift_no else None
-        # the backend expects one column per field
-        cond_val = np.atleast_2d(self._prep_cond_val)
         field, error, stats = _calc_field_krige_local(
             cond_pos=self._krige_pos,
-            cond_val=np.ascontiguousarray(cond_val.T),
+            # (field_no, cond_no), a single field is one row
+            cond_val=np.atleast_2d(self._prep_cond_val),
             target_pos=iso_pos,
             model=self.model,
             cond_err=np.array(
@@ -425,9 +424,9 @@ class Krige(Field):
             ),
         )
         # one row per field, a single field is 1D
-        field = field.T if self.is_multi else field[:, 0]
+        field = field if self.is_multi else field[0]
         if error is not None:
-            error = error.T if self.is_multi else error[:, 0]
+            error = error if self.is_multi else error[0]
         return field, error, stats
 
     def _summate(self, field, krige_var, c_slice, k_vec, return_var):

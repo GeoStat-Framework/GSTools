@@ -66,9 +66,9 @@ def _calc_field_krige_local(
     """
     A wrapper function for calling the local krige algorithm (Rust).
 
-    ``cond_val`` has the shape ``(cond_no, field_no)``: one column per field
-    (NaN = missing in that field), a single field is one column. Returns
-    ``field`` and ``error`` with the shape ``(pnt_cnt, field_no)`` and a dict
+    ``cond_val`` has the shape ``(field_no, cond_no)``: one row per field
+    (NaN = missing in that field), a single field is one row. Returns
+    ``field`` and ``error`` with the shape ``(field_no, pnt_cnt)`` and a dict
     with statistics. ``error`` is None if not ``return_var``.
     """
     return calc_field_krige_local_gsc(
