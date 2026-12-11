@@ -5,8 +5,10 @@ import unittest
 import numpy as np
 
 from gstools.mps.neighbors import (
+    _lag_transform_matrices,
     _precompute_offsets,
 )
+from gstools.tools.geometric import matrix_derotate, no_of_angles
 
 
 class TestPrecomputeOffsets(unittest.TestCase):
@@ -52,6 +54,41 @@ class TestOffsetGridSizeLimit(unittest.TestCase):
         # small 2-D grid stays under threshold
         off = _precompute_offsets((20, 20))
         self.assertFalse(np.any(np.all(off == 0, axis=1)))
+
+
+class TestLagTransformMatrices(unittest.TestCase):
+    def test_matches_per_node_matrix_derotate(self):
+        # Maps with and without the component axis, as ds_simulate accepts.
+        rng = np.random.default_rng(0)
+        for dim in (1, 2, 3, 4):
+            shape = (4,) * dim
+            n_angles = max(no_of_angles(dim), 1)
+            coords = np.argwhere(np.ones(shape, dtype=bool))
+            rotations = (
+                None,
+                rng.uniform(-3, 3, shape),
+                rng.uniform(-3, 3, shape + (n_angles,)),
+            )
+            scales = (
+                None,
+                rng.uniform(0.5, 2, shape),
+                rng.uniform(0.5, 2, shape + (dim,)),
+            )
+            for r_id, rotation in enumerate(rotations):
+                for s_id, scale in enumerate(scales):
+                    with self.subTest(dim=dim, rotation=r_id, scale=s_id):
+                        result = _lag_transform_matrices(
+                            dim, rotation, scale, coords
+                        )
+                        for node, matrix in zip(coords, result):
+                            idx = tuple(node)
+                            angles = 0.0 if rotation is None else rotation[idx]
+                            factor = 1.0 if scale is None else scale[idx]
+                            inv = 1.0 / np.asarray(factor, dtype=np.double)
+                            if inv.ndim:
+                                inv = inv[:, None]
+                            expected = inv * matrix_derotate(dim, angles)
+                            np.testing.assert_array_equal(matrix, expected)
 
 
 if __name__ == "__main__":

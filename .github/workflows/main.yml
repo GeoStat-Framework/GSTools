@@ -27,10 +27,6 @@ jobs:
         with:
           python-version: 3.11
 
-      - name: Build Core grouped API 8 for PR 428
-        if: github.event_name == 'pull_request' && github.event.number == 428
-        uses: ./.github/actions/core-wheel
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -90,10 +86,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.ver.py }}
-
-      - name: Build Core grouped API 8 for PR 428
-        if: github.event_name == 'pull_request' && github.event.number == 428
-        uses: ./.github/actions/core-wheel
 
       - name: Install dependencies
         run: |

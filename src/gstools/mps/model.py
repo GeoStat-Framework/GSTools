@@ -276,7 +276,7 @@ class MPSModel:
         window). Must be in (0, 1]. Default: 1.0. Post-processing passes
         scan ``scan_fraction / factor`` (see :class:`PostProcessing`).
     threshold : :class:`float` or None, optional
-        Distance threshold for early acceptance (Mariethoz2010 ¶23).
+        Distance threshold for early acceptance [Mariethoz2010]_.
         ``None`` → DSBC mode (no threshold; take the best candidate found
         in the scan). Otherwise must be > 0; a value above 1 warns, since
         distances are normally at most 1 and the first candidate scanned is
@@ -287,9 +287,9 @@ class MPSModel:
         the pattern orientation is ``θ(x)``; the engine applies the inverse
         rotation to lags. Accepted forms: scalar angle, ``(n_comp,)`` vector
         of angles, materialized array, or callable ``f(x, [y, z, …])``.
-        On a 3D grid a single value at each node is broadcast to all three
-        angles. Use explicit components to set only the x-y angle. A
-        stationary scalar still specifies the first angle only.
+        A single value (scalar, per-node map or callable returning one
+        value per node) sets the first angle and leaves the others zero, as
+        everywhere in GSTools; give all components to set the others.
         Must be ``None`` on 1-D TI. Default: ``None`` (stationary identity).
 
         **Convention:** angles and scales act on *index* lags (not coordinate
@@ -314,17 +314,16 @@ class MPSModel:
         in post-processing passes, from its overrides), so setting them on a
         zone TI has no effect.
     post_processing : :any:`PostProcessing` or None, optional
-        Post-processing passes (Meerschman2013 §4) run after the main pass;
+        Post-processing passes [Meerschman2013]_ run after the main pass;
         see :class:`PostProcessing` for the passes, effort factor, visit
-        order, per-variable overrides and node mask. Meerschman2013 §7
+        order, per-variable overrides and node mask. [Meerschman2013]_
         advises at least one pass for categorical simulations. ``None``
         (default) disables post-processing. The overrides are checked
         against the TI when the model is built or changed.
     scan_path : :class:`str`, optional
         TI window scan order per node. ``"sequential"``: contiguous walk from
-        a random start (Mariethoz2010 ¶19). ``"random"``: the same number of
-        distinct cells in random order (Juda2022 §2; DeeSse, Straubhaar2020
-        §2.1), which removes the contiguous run's spatial bias when
+        a random start [Mariethoz2010]_. ``"random"``: the same number of
+        distinct cells in random order ([Juda2022]_, [Straubhaar2020]_), which removes the contiguous run's spatial bias when
         ``scan_fraction < 1``. In DSBC mode ties between equally good
         candidates go to the first one in scan order, which is uniformly
         random among them only for ``"random"``. Default: ``"sequential"``.

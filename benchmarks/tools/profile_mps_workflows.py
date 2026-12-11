@@ -1,12 +1,11 @@
 #!/usr/bin/env python
 """Profile representative MPS benchmark workflows with cProfile.
 
-MPS is Rust-only (requires gstools_core>=1.4.0); the DirectSamplingBenchmarks
-run a single "core" backend, which this helper passes automatically. Python
-profiling observes the call into Rust, not its internal node work.
+Python profiling observes the call into GSTools-Core, not its internal node
+work.
 
 Usage:
-    cd /path/to/MPS-Tools/GSTools
+    cd /path/to/GSTools
     ASV_ENV="$(ls -td .asv/env/* | head -n 1)"
     "$ASV_ENV/bin/python" benchmarks/tools/profile_mps_workflows.py --list
 """
@@ -164,20 +163,16 @@ def run_case(name, class_name, method_base_name, case, repeat, limit, sort):
     suite = suite_cls()
     data = suite.setup_cache()
 
-    # Classes parametrized by "backend" (DirectSamplingBenchmarks) take the
-    # single Rust "core" backend; TI-construction benchmarks are not.
-    extra = ("core",) if "backend" in getattr(suite, "param_names", []) else ()
-
     # Call setup() outside the profiler so construction overhead is excluded.
     if hasattr(suite, "setup"):
-        suite.setup(data, case, *extra)
+        suite.setup(data, case)
 
     method = getattr(suite, method_base_name)
 
     profiler = cProfile.Profile()
     profiler.enable()
     for _ in range(repeat):
-        method(data, case, *extra)
+        method(data, case)
     profiler.disable()
 
     print(f"\n== {name} ==")

@@ -3,15 +3,11 @@
 Direct Sampling controls and reproducibility
 =================================================
 
-Direct Sampling (DS) uses the GSTools-Core Rust engine. GSTools installs Core
-as a required dependency; DS additionally checks the native MPS interface and
-required exports before running. A package version alone does not identify the
-source of a development wheel. Record both repository revisions and the wheel
-hash when comparing development builds.
-
-Construct training images and zones with ``gs.mps.TrainingImage`` and
-``gs.mps.Zone``. ``gs.MPSModel`` and ``gs.DirectSampling`` are available at the
-top level.
+Direct Sampling (DS) runs in the GSTools-Core Rust engine. Its classes live
+in :mod:`gstools.mps`: ``gs.mps.TrainingImage``, ``gs.mps.Zone``,
+``gs.mps.MPSModel`` and ``gs.mps.DirectSampling``. A package version alone does
+not identify a development wheel, so record both repository revisions and the
+wheel hash when comparing development builds.
 
 Large grids
 -----------
@@ -25,7 +21,7 @@ in the main and cleanup configurations. This example simulates a 100 × 100 ×
     import gstools as gs
 
     image = gs.mps.TrainingImage(np.ones((3, 3, 3)), n_neighbors=1, max_radius=1)
-    ds = gs.DirectSampling(gs.MPSModel(image, scan_fraction=0.1), seed=42)
+    ds = gs.mps.DirectSampling(gs.mps.MPSModel(image, scan_fraction=0.1), seed=42)
     field = ds([np.arange(100)] * 3, num_threads=4, store=False)
 
 Candidate selection
@@ -81,11 +77,10 @@ is ``M = diag(1 / scale) @ matrix_derotate(dim, angles)``; row-vector lags use
 ``lags_ti = lags_sg @ M.T`` before integer-grid rounding. For example, in 2D,
 ``rotation=np.pi/2`` with ``scale=[2, 1]`` applies a quarter-turn and a factor-two
 stretch of simulated structures along the first local axis relative to the TI.
-Exact identity settings preserve the untransformed path. In 3D a stationary
-scalar is the first angle only. An angle specified once per node by an array
-or callable is broadcast to all rotation components. Pass three components
-per node to request a specific combination of angles, such as
-``[theta, 0, 0]`` for first-plane rotation.
+Exact identity settings preserve the untransformed path. As in the rest of
+GSTools, a single angle, whether a scalar or one value per node from an array
+or callable, is the first angle and the others are zero. Pass all three
+components in 3D to set the other angles.
 
 Distances and penalties
 -----------------------
@@ -122,7 +117,7 @@ image with a named variable "facies"::
 
     cleanup = gs.mps.PostProcessing(2, factor=2, path="same",
                                    overrides={"facies": {"n_neighbors": 12}})
-    model = gs.MPSModel(ti, post_processing=cleanup)
+    model = gs.mps.MPSModel(ti, post_processing=cleanup)
 
 The effective neighbor count is max(1, round(n / factor)) with ties rounded
 to even. Variation metrics require at least two requested neighbors. The
@@ -168,8 +163,10 @@ streams. A fixed path stream fixes path controls; changing node order can still
 change the final field even when the node stream is fixed.
 
 Thread selection uses call-time ``num_threads``, then instance
-``num_threads``, then ``gstools.config.NUM_THREADS``. The current unset/falsy
-fallback is **one thread**, not all cores. Paths shorter than 512 nodes run
+``num_threads``, then ``gstools.config.NUM_THREADS``. When all are unset,
+GSTools-Core uses its default worker count, normally all available cores
+(``RAYON_NUM_THREADS`` overrides it), as the other GSTools functions do.
+Paths shorter than 512 nodes run
 serially; larger dependency graphs may still offer little useful concurrency.
 Within a fixed supported build and dependency environment, identical seed
 controls and inputs are intended to produce identical fields at different DS
@@ -235,16 +232,13 @@ can identify the workload.
 Native interface
 ----------------
 
-The native simulation and cleanup calls accept six named groups containing the
-training images, grid, path, offsets, variable settings, and search controls.
-GSTools prepares the random draws and the effective cleanup overrides. The
-grouped native interface is private to the paired implementation.
+The native simulation and cleanup calls accept six named groups: training
+images, grid, path, offsets, variable settings and search controls. GSTools
+prepares the random draws and the effective cleanup settings; the interface
+is private to GSTools.
 
-The native calls read their NumPy inputs in place instead of copying them.
-Other Python threads wait while a call runs, and no thread may modify those
-input arrays until the call returns. Each call returns a new output array.
-
-The paired Python/Core implementation requires revision 8 of the MPS native
-interface. Development Core versions that share a package version are
-distinguished by the interface revision and binary hash, not by version
-number alone.
+The native calls read their NumPy inputs without copying and write the
+simulated values into the grid's ``(variables, cells)`` field buffer. Other
+Python threads wait while a call runs, and no thread may modify those arrays
+until it returns. GSTools checks the MPS interface revision of the installed
+Core when :mod:`gstools.mps` is imported.

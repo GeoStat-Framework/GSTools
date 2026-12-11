@@ -7,36 +7,27 @@ All notable changes to **GSTools** will be documented in this file.
 ### Changes
 
 - drop Cython backend and use Rust as the only backend [#420](https://github.com/GeoStat-Framework/GSTools/pull/420)
-- require GSTools-Core >= 1.4.0 for Multiple Point Statistics Direct Sampling;
-  the Rust kernels are the MPS numerical backend
-  - the default Rust call owns neighbour selection, distance scanning, value
-    retrieval, simulation-grid writes, and deterministic node-level Rayon scheduling
-  - repeated runs are bit-identical across Rust thread counts for fixed controls
-    within a fixed supported build and dependency environment
-  - DS now opts into the SeedSequence/MT19937 contract
-    `ds-seedsequence-mt19937-v1`, replacing the limited 16-bit child-seed mapping;
-    seeded DS realizations intentionally change, while non-DS RNG defaults remain
-    unchanged. At call time `seed=None` resets the master from entropy; omitted
-    seed/NaN continues it. Pin source revisions, NumPy, and seed controls when
-    comparing results
-  - `threshold=0.0` remains the default best-in-budget mode and accepts `None`
-    equivalently; `Zone` remains available through `gstools.mps.Zone`
-  - use gs.mps.PostProcessing to group cleanup controls and override only named
-    search settings. Multivariate fields retain their dictionary return and
-    named storage. Categorical fields preserve their labels through post-processing
-  - DS accepts real numeric input and rejects unsupported dtypes and lossy
-    integer conversions. Wholly missing conditioning rows are ignored.
-  - extreme finite spatial and conditioning weights retain their relative
-    importance in simulation, cleanup, and distance diagnostics
-  - add true active simulation masks through `MPSModel(active_mask=...)` and
-    `ds_simulate(active_mask=...)`; inactive cells remain NaN and are excluded
-    from simulation, neighborhood events, scheduling, and cleanup. Conditions
-    outside the mask are rejected. This requires MPS interface revision 8 in GSTools-Core
-  - remove the Python node scheduler and per-node progress callback; all MPS
-    simulations now run through the complete Rust engine
-  - exact categorical golden fields should be generated with the Rust engine;
-    historical Python and Rust paths can select different values at effective
-    distance ties
+- run Multiple Point Statistics Direct Sampling in GSTools-Core (>= 1.4.0)
+  - one Core call per pass handles neighbour selection, scanning, value
+    retrieval and parallel scheduling, and updates the fields in place
+  - results are bit-identical for any thread count with fixed seeds, within
+    a fixed build and dependency environment
+  - `num_threads=None` and `config.NUM_THREADS=None` use all available cores,
+    as in the other GSTools routines
+  - DS uses the SeedSequence/MT19937 contract `ds-seedsequence-mt19937-v1`, so
+    seeded DS realizations change; other RNG defaults are unchanged. At call
+    time `seed=None` resets the master from entropy and an omitted or NaN seed
+    continues it
+  - `threshold=None` (default) takes the best candidate within the scan
+    budget; a positive threshold accepts the first candidate below it
+  - `gs.mps.PostProcessing` groups the cleanup controls and can override
+    named search settings; categorical fields keep their labels
+  - add active simulation masks through `MPSModel(active_mask=...)`; inactive
+    cells stay NaN and take no part in simulation, events or cleanup.
+    Conditions outside the mask are rejected
+  - a single rotation value, also one per node, sets the first angle only,
+    as elsewhere in GSTools
+  - remove the Python node scheduler and the per-node progress callback
 - add decision-tree based plurigaussian fields [#387](https://github.com/GeoStat-Framework/GSTools/pull/387)
   - instead of spatial rules, as before, decision trees are a more flexible approach
   - each node of the binary tree is a decision based on the values of the SRF

@@ -6,7 +6,7 @@ transform matrices. Neighbour selection and TI search windows run in Rust.
 
 import numpy as np
 
-from gstools.tools.geometric import matrix_derotate, no_of_angles
+from gstools.tools.geometric import no_of_angles, rotation_planes
 
 
 def _precompute_offsets(shape, max_offset=None):
@@ -33,8 +33,8 @@ def _precompute_offsets(shape, max_offset=None):
 
     Notes
     -----
-    The envelope is built **per axis**, capped at ``shape[d] - 1`` on axis ``d``
-    (audit DS06). An offset larger than ``shape[d] - 1`` can never land inside
+    The envelope is built **per axis**, capped at ``shape[d] - 1`` on axis ``d``.
+    An offset larger than ``shape[d] - 1`` can never land inside
     the grid from any node, so excluding it never changes which neighbours the
     engine finds, but it keeps a long thin grid such as ``(1000, 2, 2)`` from
     attempting the ``max(shape)``-wide cube that would allocate hundreds of GB.
@@ -69,13 +69,8 @@ def _precompute_offsets(shape, max_offset=None):
     return offsets[idx]
 
 
-def _lag_transform_matrix(dim, rotation_map, scale_map, x_i):
-    """Detransform matrix M for a node's per-node rotation/scale.
-
-    Consumes the canonical per-node maps produced by
-    :func:`gstools.mps.nonstationary.resolve_spec` — always shaped
-    ``grid_shape + (n_comp,)`` (stationary specs are zero-stride broadcast
-    views), so indexing is uniform and no ndim heuristics are needed.
+def _lag_transform_matrices(dim, rotation_map, scale_map, coords):
+    """SG-to-TI lag transform of each node in ``coords``.
 
     Parameters
     ----------
@@ -83,28 +78,48 @@ def _lag_transform_matrix(dim, rotation_map, scale_map, x_i):
         Spatial dimensionality of the simulation grid.
     rotation_map : numpy.ndarray or None
         Canonical rotation map, shape ``grid_shape + (no_of_angles(dim),)``.
-        ``None`` → no rotation.
+        ``None`` means no rotation.
     scale_map : numpy.ndarray or None
-        Canonical scale map, shape ``grid_shape + (dim,)``. ``None`` → no
-        dilation (a uniform scalar value dilates every axis equally).
-    x_i : numpy.ndarray, shape (dim,)
-        Integer grid coordinates of the current simulation node.
+        Canonical scale map, shape ``grid_shape + (dim,)``. ``None`` means no
+        dilation.
+    coords : numpy.ndarray, shape (N, dim)
+        Integer grid coordinates of the nodes.
 
     Returns
     -------
-    M : numpy.ndarray, shape (dim, dim)
-        ``diag(1 / s(x_i)) @ matrix_derotate(dim, θ(x_i))`` — the SG→TI inverse
-        map (Mariethoz2010 §6.2: simulated structures are θ-rotated and
-        s×-sized relative to the TI, so lags are pulled back by the inverse).
-        Lags are stored as **row vectors** (shape ``(k, dim)``), so the frame
-        map is applied as ``lags_ti = lags_sg @ M.T``.
+    numpy.ndarray, shape (N, dim, dim)
+        ``diag(1 / s(x)) @ matrix_derotate(dim, angles(x))`` for every node:
+        simulated structures are rotated and scaled relative to the TI, so
+        lags are mapped back with the inverse. Lags are row vectors, so the
+        engine applies ``lags_ti = lags_sg @ M.T``.
     """
-    idx = tuple(int(c) for c in x_i)
-    angles = (
-        rotation_map[idx]
-        if rotation_map is not None
-        else np.zeros(no_of_angles(dim))
-    )
-    scale = scale_map[idx] if scale_map is not None else np.ones(dim)
+    coords = np.asarray(coords)
+    count = len(coords)
+    index = tuple(coords.T)
+    n_angles = no_of_angles(dim)
+    angles = np.zeros((count, n_angles))
+    if rotation_map is not None:
+        # A map without the angle axis gives one angle per node; as in
+        # set_angles, missing angles are zero and extra ones are dropped.
+        given = np.asarray(rotation_map[index], dtype=np.double)
+        given = given.reshape(count, -1)[:, :n_angles]
+        angles[:, : given.shape[1]] = given
+    scale = np.ones((count, dim))
+    if scale_map is not None:
+        # A single scale per node dilates every axis.
+        given = np.asarray(scale_map[index], dtype=np.double)
+        scale[:] = given.reshape(count, -1)
+    identity = np.broadcast_to(np.eye(dim), (count, dim, dim))
+    # Same Givens product as matrix_derotate, applied to all nodes at once.
+    result = identity.copy()
+    for i, (first, second) in enumerate(rotation_planes(dim)):
+        angle = (-1) ** i * -angles[:, i]
+        cos, sin = np.cos(angle), np.sin(angle)
+        givens = identity.copy()
+        givens[:, first, first] = cos
+        givens[:, second, second] = cos
+        givens[:, first, second] = -sin
+        givens[:, second, first] = sin
+        result = np.matmul(result, givens)
     inv_scale = 1.0 / np.asarray(scale, dtype=np.double)
-    return inv_scale[:, None] * matrix_derotate(dim, angles)
+    return np.ascontiguousarray(inv_scale[:, :, None] * result)

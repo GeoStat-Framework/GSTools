@@ -1,28 +1,10 @@
-"""Benchmark MPS (Multiple Point Statistics) workflows: TrainingImage and DirectSampling.
-
-See benchmarks/README.md for ASV setup and the current MPS benchmark limits.
-
-MPS Direct Sampling is Rust-only: it requires gstools_core>=1.4.0 and computes
-its numerical distances and scans in Rust. The DirectSamplingBenchmarks
-therefore run a single "core" backend (the Rust engine); there is no pure-Python
-MPS backend to compare against.
-
-Benchmarks that run against a gstools commit that does not include
-gstools.mps (e.g. the main branch before MPS was merged) are automatically
-skipped rather than failing, so this file can live in the repo before MPS
-lands on main.
-
-All Direct Sampling simulation work uses the complete Rust engine.
-"""
+"""Benchmark MPS (Multiple Point Statistics) workflows: TrainingImage and DirectSampling."""
 
 from __future__ import annotations
 
 import numpy as np
 
-# MPS classes are imported directly from gstools.mps so this benchmark file
-# works regardless of whether they are re-exported from the top-level gstools
-# package. The try/except lets ASV skip when MPS is absent or its required
-# GSTools-Core MPS kernels are unavailable.
+# ASV may run commits without gstools.mps; their MPS benchmarks are skipped.
 try:
     from gstools.mps import (
         DirectSampling,
@@ -33,15 +15,12 @@ try:
     )
 
     _MPS_AVAILABLE = True
-except (ImportError, ModuleNotFoundError):
+except ImportError:
     _MPS_AVAILABLE = False
-    DirectSampling = MPSModel = PostProcessing = TrainingImage = Variable = (
-        None  # type: ignore[assignment,misc]
-    )
 
 
 def _check_mps_available():
-    """Skip when MPS or its required GSTools-Core kernels are unavailable."""
+    """Skip commits without gstools.mps."""
     if not _MPS_AVAILABLE:
         raise NotImplementedError(
             "gstools.mps is not available in this gstools version; "
@@ -287,9 +266,6 @@ class DirectSamplingBenchmarks:
                   ``ds`` (threshold>0, greedy DS)
       - size/mod: ``small``, ``medium``, ``large``, ``hiscan``, ``highk``,
                   ``cond``
-
-    MPS is Rust-only, so the single "core" backend runs the Rust engine (there
-    is no pure-Python MPS backend to compare against).
     """
 
     # Repeat each Rust-backed simulation three times for a stable median.
@@ -300,10 +276,8 @@ class DirectSamplingBenchmarks:
     # Allow up to 5 minutes per case; the large categorical case can be slow.
     timeout = 300
 
-    BACKENDS = ("core",)
-
-    params = [DS_CASES, BACKENDS]
-    param_names = ["case", "backend"]
+    params = [DS_CASES]
+    param_names = ["case"]
 
     def setup_cache(self):
         """Build raw TI arrays and conditioning data once per ASV environment."""
@@ -328,12 +302,11 @@ class DirectSamplingBenchmarks:
             cache[case] = entry
         return cache
 
-    def setup(self, data, case, backend):
+    def setup(self, data, case):
         """Build TrainingImage, MPSModel, and DirectSampling ready for simulation.
 
         Called by ASV before each timing/memory measurement.  Object construction
         is excluded from the timed region; only the simulation call is measured.
-        Skips when benchmarking a gstools commit that predates gstools.mps.
         """
         _check_mps_available()
 
@@ -360,10 +333,10 @@ class DirectSamplingBenchmarks:
                 data[case]["cond_pos"], data[case]["cond_val"]
             )
 
-    def time_simulate(self, data, case, backend):
+    def time_simulate(self, data, case):
         """Run one Direct Sampling simulation."""
         self.ds(self.grid, seed=self.seed, store=False)
 
-    def peakmem_simulate(self, data, case, backend):
+    def peakmem_simulate(self, data, case):
         """Peak memory for one Direct Sampling simulation."""
         self.ds(self.grid, seed=self.seed, store=False)

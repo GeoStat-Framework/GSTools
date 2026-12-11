@@ -27,7 +27,7 @@ uses no network and performs no new numerical validation. To regenerate both
 22,400-cell simulations explicitly, run from any working directory::
 
     MPLBACKEND=Agg GSTOOLS_MPS_HERTEN_REGENERATE=1 \
-      GSTOOLS_MPS_HERTEN_OUTPUT_DIR=/tmp/new-herten-result \
+      GSTOOLS_MPS_HERTEN_OUTPUT_DIR=<output dir>/new-herten-result \
       python examples/13_mps/07_herten_nonstationary.py
 
 The output directory must be new. ``GSTOOLS_MPS_HERTEN_THREADS`` optionally changes

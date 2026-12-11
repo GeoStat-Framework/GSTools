@@ -1,8 +1,8 @@
 """Direct Sampling simulation engine.
 
 `ds_simulate` is the entry point; `_DirectSamplingEngine` holds one run's
-state (output grids, conditioning masks, config) explicitly. The complete node
-path executes in the Rust engine.
+state and builds the native inputs. The complete node path executes in the
+Rust engine, which updates the run's field buffer in place.
 """
 
 import warnings
@@ -15,15 +15,8 @@ from gstools import config
 # gstools_core package and its supported MPS API revision.
 from gstools.mps._core import mps_cleanup_pass as _mps_cleanup_pass_gsc
 from gstools.mps._core import mps_simulate as _mps_simulate_gsc
-from gstools.mps._validation import _validate_real_data
-from gstools.mps.neighbors import _lag_transform_matrix, _precompute_offsets
-
-# Called once per simulation with the engine's scheduling statistics, a copy
-# of ``_rust_engine_stats``. ``None`` disables it.
-_MPS_RUST_ENGINE_STATS_HOOK = None
-# Called once per post-processing (cleanup) pass with {"used_threads": int};
-# lets tests confirm the native parallel branch engaged. ``None`` disables it.
-_MPS_CLEANUP_STATS_HOOK = None
+from gstools.mps._validation import _validate_real_data, exact_count
+from gstools.mps.neighbors import _lag_transform_matrices, _precompute_offsets
 
 
 def _native_metric(categorical, p_norm, variation_p):
@@ -34,26 +27,64 @@ def _native_metric(categorical, p_norm, variation_p):
     return {"kind": "variation", "p": float(variation_p)}
 
 
-def _pack_variables(configs, penalty_matrices):
-    """Attach packed row-major penalties to the corresponding configs."""
+def _native_variables(variables, n_neighbors, max_radius, weights):
+    """Native settings of ``variables`` with their packed penalty matrices.
+
+    ``n_neighbors``, ``max_radius`` and ``weights`` map variable names to the
+    values of the pass; the other settings come from the variables.
+    """
+    configs = []
     parts = []
     offset = 0
-    for settings, matrix in zip(configs, penalty_matrices):
-        if matrix is None:
-            continue
-        if settings["metric"]["kind"] == "categorical":
-            settings["metric"] = {
-                "kind": "categorical_penalty",
-                "offset": offset,
-                "ncat": matrix.shape[0],
+    for v in variables:
+        metric = _native_metric(v.categorical, v.p_norm, v.variation_p_norm)
+        matrix = v.penalty_matrix
+        if matrix is not None:
+            if v.categorical:
+                metric = {
+                    "kind": "categorical_penalty",
+                    "offset": offset,
+                    "ncat": matrix.shape[0],
+                }
+            parts.append(
+                np.ascontiguousarray(matrix, dtype=np.float64).ravel()
+            )
+            offset += matrix.size
+        configs.append(
+            {
+                "n_neighbors": int(n_neighbors[v.name]),
+                "max_radius": max_radius[v.name],
+                "weight": float(weights[v.name]),
+                "metric": metric,
+                "distance_power": float(v.distance_power),
+                "cond_weight": float(v.cond_weight),
             }
-        parts.append(np.ascontiguousarray(matrix, dtype=np.float64).ravel())
-        offset += matrix.size
+        )
     return {
         "configs": configs,
         "penalty": np.concatenate(parts)
         if parts
         else np.empty(0, dtype=np.float64),
+    }
+
+
+def _native_training(variables, shape, zones):
+    """Native training-image group for ``variables`` in engine order."""
+    return {
+        "rows": np.ascontiguousarray(
+            np.stack(
+                [
+                    np.asarray(v.data, dtype=np.float64).ravel()
+                    for v in variables
+                ]
+            )
+        ),
+        "shape": np.asarray(shape, dtype=np.int64),
+        "ranges": np.array(
+            [1.0 if v.d_max is None else v.d_max for v in variables],
+            dtype=np.float64,
+        ),
+        "zones": zones,
     }
 
 
@@ -192,19 +223,13 @@ class _DirectSamplingEngine:
         self.zones = model.zones
         self.zone_selector = zone_selector
         self.variables = [v.name for v in training_image.variables]
-        # A variable with a penalty matrix uses metric kind 3; its CxC matrix
-        # is concatenated into penalty_flat with a per-variable start offset.
-        self.var_penalty = {
-            v.name: v.penalty_matrix for v in training_image.variables
-        }
         self.weights = (
             {
                 v.name: training_image.weights[v.name]
                 for v in training_image.variables
             }
             if training_image.multivariate
-            # Univariate: key by the single variable's actual name (``None`` for
-            # the anonymous bare-array sugar, or a user-given name).
+            # A univariate image has one variable, of any name.
             else {training_image.variables[0].name: 1.0}
         )
         self.ti_shape = np.array(training_image.shape)
@@ -214,21 +239,10 @@ class _DirectSamplingEngine:
         self.scan_fraction = model.scan_fraction
         self.boundary = model.boundary
         self.random_scan = model.scan_path == "random"
-        # Per-variable spatial-decay exponent and conditioning-node weight,
-        # keyed by variable name.
-        self.var_distance_power = {
-            v.name: v.distance_power for v in training_image.variables
-        }
-        self.var_cond_weight = {
-            v.name: v.cond_weight for v in training_image.variables
-        }
-        # An exact identity transform (no rotation, unit scale everywhere) must
-        # reduce events the same way as an absent transform (audit DS07). The
-        # transformed route uses a geometric reduce-to-fit while the stationary
-        # route keeps the nearest-neighbour prefix, so they can retain different
-        # events despite the identity matrix. Collapsing a globally-identity map
-        # to ``None`` routes it through stationary handling and keeps identity
-        # bit-identical to no transform.
+        # An exact identity transform must select the same events as no
+        # transform. The transformed route reduces events geometrically to fit
+        # the TI, the stationary route keeps the nearest prefix, so a globally
+        # identity map is dropped and takes the stationary route.
         if rotation_map is not None and np.all(rotation_map == 0.0):
             rotation_map = None
         if scale_map is not None and np.all(scale_map == 1.0):
@@ -236,32 +250,26 @@ class _DirectSamplingEngine:
         self.rotation_map = rotation_map
         self.scale_map = scale_map
 
-        self.n_k = {v.name: v.n_neighbors for v in training_image.variables}
-
-        self.ti_matrix_f64 = np.ascontiguousarray(
-            np.stack(
-                [
-                    np.asarray(v.data, dtype=np.float64).ravel()
-                    for v in training_image.variables
-                ],
-                axis=0,
+        # The model checked the mask's type; its shape depends on the grid.
+        self.active_mask = model.active_mask
+        if self.active_mask is not None and self.active_mask.shape != tuple(
+            sim_shape
+        ):
+            raise ValueError(
+                "DirectSampling: active_mask shape must match the simulation grid"
             )
-        )
-
-        active_mask = model.active_mask
-        self.active_mask = None
-        if active_mask is not None:
-            mask = np.asarray(active_mask)
-            if mask.dtype != bool:
-                raise TypeError("DirectSampling: active_mask must be boolean")
-            if mask.shape != tuple(sim_shape):
-                raise ValueError(
-                    "DirectSampling: active_mask shape must match the simulation grid"
-                )
-            self.active_mask = mask.copy()
-        self.sg = {v: np.full(sim_shape, np.nan) for v in self.variables}
+        # One (variables, cells) buffer is the state of the run. Core updates
+        # it in place; ``sg`` and ``is_cond`` hold per-variable grid views.
+        cells = int(np.prod(sim_shape))
+        self._fields = np.full((len(self.variables), cells), np.nan)
+        self._conditioned = np.zeros(self._fields.shape, dtype=np.uint8)
+        self.sg = {
+            v: self._fields[row].reshape(sim_shape)
+            for row, v in enumerate(self.variables)
+        }
         self.is_cond = {
-            v: np.zeros(sim_shape, dtype=bool) for v in self.variables
+            v: self._conditioned[row].reshape(sim_shape).view(bool)
+            for row, v in enumerate(self.variables)
         }
         if conditions:
             nodes, values = _condition_arrays(conditions, self.dim)
@@ -285,18 +293,24 @@ class _DirectSamplingEngine:
                     )
                 self.sg[v][at] = column[known]
                 self.is_cond[v][at] = True
+        self._grid = {
+            "fields": self._fields,
+            "conditioned": self._conditioned,
+            "shape": np.asarray(sim_shape, dtype=np.int64),
+            "active_mask": None
+            if self.active_mask is None
+            else self.active_mask.astype(np.uint8).ravel(),
+        }
 
-        # Post-processing (Meerschman et al. 2013, Sect. 4): resolved once here.
-        # The cleanup passes run after the main path through the Rust
-        # ``mps_cleanup_pass`` engine (serial Gauss-Seidel reopen/resimulate).
+        # Post-processing (Meerschman et al. 2013, Sect. 4) runs after the
+        # main path as Gauss-Seidel cleanup passes in the Rust engine.
         post = model.post_processing
         self.post_processing = 0 if post is None else post.passes
         self.post_processing_factor = 1.0 if post is None else post.factor
         post_processing_path = None if post is None else post.path
         post_processing_mask = None if post is None else post.mask
-        # None inherits the main-path mode (an explicit main-path array has no
-        # meaning for a full-grid re-visit -> random); Me13 §4 does not
-        # prescribe the post-pass order, so the explicit option is an extension.
+        # None inherits the main-path mode; an explicit main-path array has no
+        # meaning for a full-grid re-visit, so it becomes random.
         if post_processing_path is None:
             post_processing_path = (
                 "sequential"
@@ -311,11 +325,9 @@ class _DirectSamplingEngine:
         self._post_max_radius_per_var = {
             v.name: v.max_radius for v in self._post_ti.variables
         }
-        # The cleanup mask must match the grid exactly: NumPy would otherwise
-        # broadcast a (2,), (2,1) or scalar mask against the eligibility grid
-        # and silently select a column/row/everything, and a non-broadcastable
-        # shape would only fail after the main pass had consumed randomness
-        # (audit DS11). Validate here, before the main pass runs.
+        # NumPy would broadcast a smaller mask against the grid, and a
+        # non-broadcastable one would only fail after the main pass, so the
+        # shape must match exactly and is checked before any randomness is used.
         if post_processing_mask is not None and tuple(
             np.shape(post_processing_mask)
         ) != tuple(sim_shape):
@@ -326,32 +338,36 @@ class _DirectSamplingEngine:
             )
         self._post_processing_mask = post_processing_mask
 
-        self.max_radius_per_var = {
-            v.name: v.max_radius for v in training_image.variables
-        }
-        # The offset table is shared by the main and cleanup passes, so when
-        # post-processing runs it must also cover any (possibly larger) post-pass
-        # radius. Extending it only ever adds farther candidates the main path
-        # never reaches, so the post_processing=0 table is unchanged.
-        _radius_values = list(self.max_radius_per_var.values())
+        max_radius = {v.name: v.max_radius for v in training_image.variables}
+        # The offset table is shared by the main and cleanup passes, so it
+        # also covers a larger cleanup radius. That only adds farther offsets
+        # the main pass never reaches.
+        radii = list(max_radius.values())
         if self.post_processing > 0:
-            _radius_values += list(self._post_max_radius_per_var.values())
-        # Any unlimited (None) effective radius makes the shared envelope
-        # unlimited — bounded only per axis by the grid extent in
-        # ``_precompute_offsets`` (audit DS06). Dropping None and taking the max
-        # of the finite siblings would silently cap the unbounded variable's
-        # neighbourhood to a smaller radius.
-        if any(r is None for r in _radius_values):
+            radii += list(self._post_max_radius_per_var.values())
+        # Any unlimited radius makes the table unlimited, bounded per axis by
+        # the grid extent in ``_precompute_offsets``.
+        if any(r is None for r in radii):
             max_off_int = None
         else:
-            max_off_int = int(np.ceil(max(_radius_values)))
-        self.offset_arr = _precompute_offsets(sim_shape, max_off_int)
+            max_off_int = int(np.ceil(max(radii)))
+        self._offsets = np.asarray(
+            _precompute_offsets(sim_shape, max_off_int), dtype=np.int64
+        )
+        self._zone_inputs = self._pack_zones()
+        self._training = _native_training(
+            training_image.variables, self.ti_shape, self._zone_inputs
+        )
+        self._variables = _native_variables(
+            training_image.variables,
+            {v.name: v.n_neighbors for v in training_image.variables},
+            max_radius,
+            self.weights,
+        )
 
-        # Node path: every node with >= 1 uninformed variable.  Fully-conditioned
-        # nodes need no simulation and are excluded (they stay -1 / always available).
-        unknown = np.zeros(sim_shape, dtype=bool)
-        for v in self.variables:
-            unknown |= np.isnan(self.sg[v])
+        # Node path: every node with >= 1 uninformed variable. Fully
+        # conditioned nodes need no simulation.
+        unknown = np.isnan(self._fields).any(axis=0).reshape(sim_shape)
         if self.active_mask is not None:
             unknown &= self.active_mask
         # A joint fallback draw must have all variables defined.
@@ -366,18 +382,6 @@ class _DirectSamplingEngine:
                     "TrainingImage has no cell defined in all variables (every "
                     "cell is NaN in at least one variable); cannot simulate."
                 )
-
-        self.var_categorical = {
-            v.name: v.categorical for v in training_image.variables
-        }
-        self.var_has_nan = {
-            v.name: v.has_nan for v in training_image.variables
-        }
-        self.var_p_norm = {v.name: v.p_norm for v in training_image.variables}
-        self.var_d_max = {v.name: v.d_max for v in training_image.variables}
-        self.var_variation_p = {
-            v.name: v.variation_p_norm for v in training_image.variables
-        }
 
         if not isinstance(self._post_path, str):
             targets = (
@@ -401,23 +405,6 @@ class _DirectSamplingEngine:
         self.u_start = rng_nodes.uniform(size=n_nodes)
         self.u_fallback = rng_nodes.uniform(size=(n_nodes, self.dim))
 
-    def _lag_matrices_for(self, path):
-        """Per-node SG→TI transform matrices for ``path`` when nonstationary."""
-        if (self.rotation_map is None and self.scale_map is None) or not len(
-            path
-        ):
-            return None
-        return np.ascontiguousarray(
-            np.stack(
-                [
-                    _lag_transform_matrix(
-                        self.dim, self.rotation_map, self.scale_map, node
-                    )
-                    for node in path
-                ]
-            )
-        )
-
     def _node_domain_for(self, path):
         """Per-path-node domain selector (0 = primary, k = zones[k-1])."""
         if self.zones and self.zone_selector is not None:
@@ -427,10 +414,10 @@ class _DirectSamplingEngine:
         return np.zeros(len(path), dtype=np.int64)
 
     def _pack_zones(self):
-        """Pack zone TIs column-wise (self.variables order) + offsets/shapes/d_max.
+        """Zone TIs packed column-wise in variable order, with their geometry.
 
-        Zones share the primary's search config; only data/shape/d_max differ
-        per domain. Pass-invariant, so the main and cleanup passes reuse it.
+        Zones share the primary's search settings; only data, shape and range
+        differ per domain. The main and cleanup passes share the result.
         """
         n_zones = len(self.zones)
         if not n_zones:
@@ -466,75 +453,42 @@ class _DirectSamplingEngine:
             "ranges": zone_d_max,
         }
 
+    def _native_path(self, coords, u_start, u_fallback):
+        coords = np.asarray(coords, dtype=np.int64)
+        transformed = (
+            self.rotation_map is not None or self.scale_map is not None
+        ) and len(coords)
+        return {
+            "coords": coords,
+            "lag_matrices": _lag_transform_matrices(
+                self.dim, self.rotation_map, self.scale_map, coords
+            )
+            if transformed
+            else None,
+            "u_start": np.asarray(u_start, dtype=np.float64),
+            "u_fallback": np.asarray(u_fallback, dtype=np.float64),
+            "domain": self._node_domain_for(coords),
+        }
+
+    def _native_search(self, scan_fraction, n_threads):
+        return {
+            "threshold": self.threshold,
+            "scan_fraction": scan_fraction,
+            "random_scan": self.random_scan,
+            "partial_boundary": self.boundary == "partial",
+            "num_threads": n_threads,
+        }
+
     def _run_rust_engine(self, n_threads):
         """Run the complete node path inside one Rust call."""
-        fields = np.ascontiguousarray(
-            np.stack([self.sg[v].reshape(-1) for v in self.variables])
-        )
-        conditioned = np.ascontiguousarray(
-            np.stack(
-                [self.is_cond[v].reshape(-1) for v in self.variables]
-            ).astype(np.uint8)
-        )
-        configs = [
-            {
-                "n_neighbors": int(self.n_k[v]),
-                "max_radius": self.max_radius_per_var[v],
-                "weight": float(self.weights[v]),
-                "metric": _native_metric(
-                    self.var_categorical[v],
-                    self.var_p_norm[v],
-                    self.var_variation_p[v],
-                ),
-                "distance_power": float(self.var_distance_power[v]),
-                "cond_weight": float(self.var_cond_weight[v]),
-            }
-            for v in self.variables
-        ]
-        variables = _pack_variables(
-            configs, (self.var_penalty[v] for v in self.variables)
-        )
-        (
-            result,
-            strict_fallbacks,
-            level_count,
-            max_ready_width,
-            used_threads,
-            collapsed_lags,
-        ) = _mps_simulate_gsc(
-            training={
-                "rows": self.ti_matrix_f64,
-                "shape": np.asarray(self.ti_shape, dtype=np.int64),
-                "ranges": np.fromiter(
-                    (
-                        1.0 if self.var_d_max[v] is None else self.var_d_max[v]
-                        for v in self.variables
-                    ),
-                    dtype=np.float64,
-                    count=len(self.variables),
-                ),
-                "zones": self._pack_zones(),
-            },
-            grid=self._native_grid(fields, conditioned),
+        strict_fallbacks, _, _, _, collapsed_lags = _mps_simulate_gsc(
+            training=self._training,
+            grid=self._grid,
             path=self._native_path(self.path, self.u_start, self.u_fallback),
-            offsets=np.asarray(self.offset_arr, dtype=np.int64),
-            variables=variables,
+            offsets=self._offsets,
+            variables=self._variables,
             search=self._native_search(self.scan_fraction, n_threads),
         )
-        for row, variable in enumerate(self.variables):
-            self.sg[variable][...] = result[row].reshape(self.sim_shape)
-        self._rust_engine_stats = {
-            "level_count": int(level_count),
-            "max_ready_width": int(max_ready_width),
-            "requested_threads": int(n_threads),
-            "used_threads": int(used_threads),
-            "visited_sim_nodes": int(len(self.path)),
-            "active_cells": int(np.prod(self.sim_shape))
-            if self.active_mask is None
-            else int(self.active_mask.sum()),
-        }
-        if _MPS_RUST_ENGINE_STATS_HOOK is not None:
-            _MPS_RUST_ENGINE_STATS_HOOK(self._rust_engine_stats.copy())
         if strict_fallbacks:
             warnings.warn(
                 "gstools.mps: boundary='strict' could not fit the full data "
@@ -553,132 +507,30 @@ class _DirectSamplingEngine:
                 RuntimeWarning,
                 stacklevel=2,
             )
-        return self.sg
 
-    def run(self, num_threads=None):
-        # The paired Rust engine is checked at import time by gstools.mps._core.
-        n_threads = (
-            num_threads
-            if num_threads is not None
-            else (config.NUM_THREADS or 1)
-        )
+    def run(self, n_threads):
+        """Run the main pass and the cleanup passes with ``n_threads``."""
         self._run_rust_engine(n_threads)
         self._run_post_passes(n_threads)
         return self.sg
 
-    def _native_grid(self, fields, conditioned):
-        return {
-            "fields": fields,
-            "conditioned": conditioned,
-            "shape": np.asarray(self.sim_shape, dtype=np.int64),
-            "active_mask": None
-            if self.active_mask is None
-            else self.active_mask.astype(np.uint8).ravel(),
-        }
+    def _run_cleanup_pass(self, order, u_start, u_fallback, inputs, n_threads):
+        """One Gauss-Seidel cleanup pass through the Rust engine.
 
-    def _native_path(self, coords, u_start, u_fallback):
-        return {
-            "coords": np.asarray(coords, dtype=np.int64),
-            "lag_matrices": self._lag_matrices_for(coords),
-            "u_start": np.asarray(u_start, dtype=np.float64),
-            "u_fallback": np.asarray(u_fallback, dtype=np.float64),
-            "domain": self._node_domain_for(coords),
-        }
-
-    def _native_search(self, scan_fraction, n_threads):
-        return {
-            "threshold": self.threshold,
-            "scan_fraction": scan_fraction,
-            "random_scan": self.random_scan,
-            "partial_boundary": self.boundary == "partial",
-            "num_threads": n_threads,
-        }
-
-    def _cleanup_variables(self, ordered_vars, pass_n_k, weights):
-        """Use the resolved cleanup overrides in declared variable order."""
-        configs = [
-            {
-                "n_neighbors": int(pass_n_k[v.name]),
-                "max_radius": self._post_max_radius_per_var[v.name],
-                "weight": float(weights[v.name]),
-                "metric": _native_metric(
-                    v.categorical, v.p_norm, v.variation_p_norm
-                ),
-                "distance_power": float(v.distance_power),
-                "cond_weight": float(v.cond_weight),
-            }
-            for v in ordered_vars
-        ]
-        return _pack_variables(
-            configs, (v.penalty_matrix for v in ordered_vars)
-        )
-
-    def _run_cleanup_pass(
-        self, order, u_start, u_fallback, pass_n_k, scan_frac, n_threads
-    ):
-        """One deterministic Gauss-Seidel cleanup pass through the Rust engine.
-
-        Reopens each node of ``order`` (its non-conditioned variables), scans
-        the fully-informed field, and writes the result back into ``self.sg``.
-        The native engine orders the sweep by a position dependency DAG, so the
-        result is bit-identical for any ``n_threads`` (serial == parallel).
+        Reopens each node of ``order`` (its non-conditioned variables) and
+        updates the field buffer in place. The engine orders the sweep by
+        its dependency levels, so the result is the same for any
+        ``n_threads``.
         """
-        names = self.variables
-        by_name = {v.name: v for v in self._post_ti.variables}
-        ordered_vars = [by_name[name] for name in names]
-        weights = (
-            {name: self._post_ti.weights[name] for name in names}
-            if self._post_ti.multivariate
-            else {names[0]: 1.0}
+        training, variables, scan_fraction = inputs
+        strict_fallbacks, collapsed_lags, _used = _mps_cleanup_pass_gsc(
+            training=training,
+            grid=self._grid,
+            path=self._native_path(order, u_start, u_fallback),
+            offsets=self._offsets,
+            variables=variables,
+            search=self._native_search(scan_fraction, n_threads),
         )
-        post_ti_matrix = np.ascontiguousarray(
-            np.stack(
-                [
-                    np.asarray(v.data, dtype=np.float64).ravel()
-                    for v in ordered_vars
-                ],
-                axis=0,
-            )
-        )
-        fields = np.ascontiguousarray(
-            np.stack([self.sg[v].reshape(-1) for v in names])
-        )
-        conditioned = np.ascontiguousarray(
-            np.stack([self.is_cond[v].reshape(-1) for v in names]).astype(
-                np.uint8
-            )
-        )
-        result, strict_fallbacks, collapsed_lags, _used = (
-            _mps_cleanup_pass_gsc(
-                training={
-                    "rows": post_ti_matrix,
-                    "shape": np.asarray(self.ti_shape, dtype=np.int64),
-                    "ranges": np.fromiter(
-                        (
-                            1.0 if v.d_max is None else v.d_max
-                            for v in ordered_vars
-                        ),
-                        dtype=np.float64,
-                        count=len(names),
-                    ),
-                    "zones": self._pack_zones(),
-                },
-                grid=self._native_grid(fields, conditioned),
-                path=self._native_path(order, u_start, u_fallback),
-                offsets=np.asarray(self.offset_arr, dtype=np.int64),
-                variables=self._cleanup_variables(
-                    ordered_vars, pass_n_k, weights
-                ),
-                search=self._native_search(scan_frac, n_threads),
-            )
-        )
-        for row, variable in enumerate(names):
-            self.sg[variable][...] = result[row].reshape(self.sim_shape)
-        # Effective thread count of the most recent pass (after the native
-        # small-path cutoff); lets callers/tests confirm the parallel branch ran.
-        self._cleanup_used_threads = int(_used)
-        if _MPS_CLEANUP_STATS_HOOK is not None:
-            _MPS_CLEANUP_STATS_HOOK({"used_threads": int(_used)})
         if strict_fallbacks:
             warnings.warn(
                 "gstools.mps: boundary='strict' could not fit the full data "
@@ -697,28 +549,37 @@ class _DirectSamplingEngine:
             )
 
     def _run_post_passes(self, n_threads):
-        """Run ``post_processing`` deterministic cleanup passes (Me13 §4).
+        """Run ``post_processing`` cleanup passes (Meerschman et al. 2013, Sect. 4).
 
         Eligible nodes are those with at least one non-conditioned variable,
         intersected with ``post_processing_mask`` when given. ``n_neighbors``
-        and ``scan_fraction`` are divided by ``post_processing_factor``. Each
-        pass is bit-identical for any ``n_threads``. ``post_processing=0`` is a
-        true no-op: it draws no extra random numbers.
+        and ``scan_fraction`` are divided by ``post_processing_factor``.
+        ``post_processing=0`` draws no extra random numbers.
         """
         if self.post_processing <= 0:
             return
-        resim = np.zeros(self.sim_shape, dtype=bool)
-        for v in self.variables:
-            resim |= ~self.is_cond[v]
+        resim = (self._conditioned == 0).any(axis=0).reshape(self.sim_shape)
         if self.active_mask is not None:
             resim &= self.active_mask
         if self._post_processing_mask is not None:
             resim &= self._post_processing_mask
         if not resim.any():
             return
-        p_f = self.post_processing_factor
-        pass_n_k = self._post_n_k
-        scan_frac = self.scan_fraction / p_f
+        # The cleanup inputs are the same for every pass.
+        by_name = {v.name: v for v in self._post_ti.variables}
+        ordered = [by_name[name] for name in self.variables]
+        weights = (
+            {name: self._post_ti.weights[name] for name in self.variables}
+            if self._post_ti.multivariate
+            else {self.variables[0]: 1.0}
+        )
+        inputs = (
+            _native_training(ordered, self.ti_shape, self._zone_inputs),
+            _native_variables(
+                ordered, self._post_n_k, self._post_max_radius_per_var, weights
+            ),
+            self.scan_fraction / self.post_processing_factor,
+        )
         for _ in range(self.post_processing):
             if isinstance(self._post_path, str) and self._post_path == "same":
                 # Without a mask, resim is exactly the main path's unknown set,
@@ -732,7 +593,7 @@ class _DirectSamplingEngine:
             u_start = self._rng_nodes.uniform(size=len(order))
             u_fallback = self._rng_nodes.uniform(size=(len(order), self.dim))
             self._run_cleanup_pass(
-                order, u_start, u_fallback, pass_n_k, scan_frac, n_threads
+                order, u_start, u_fallback, inputs, n_threads
             )
 
 
@@ -759,7 +620,7 @@ def ds_simulate(
     post_processing_mask=None,
     active_mask=None,
 ):
-    """Node-wise multivariate Direct Sampling (Mariethoz2010 §3, Eq. 8).
+    """Node-wise multivariate Direct Sampling (Mariethoz et al. 2010, Sect. 3).
 
     ``active_mask`` is an optional boolean array matching ``sim_shape``. False
     cells are never targets or neighbors and remain NaN, including in cleanup.
@@ -777,7 +638,7 @@ def ds_simulate(
     correction or retained partial conditioning). This preserves the local joint
     relationship cell-by-cell; it does not by itself guarantee exact finite-
     sample joint frequencies or higher-order multipoint statistics over the
-    realization (audit DS16). Variables already known at the node (only ever via
+    realization. Variables already known at the node (only ever via
     conditioning data) act as collocated ``h = 0`` constraints, weighted by
     ``cond_weight``.
 
@@ -788,8 +649,9 @@ def ds_simulate(
         read from each :class:`Variable` object.
     sim_shape : tuple
         Simulation grid shape.
-    threshold : float
-        Distance threshold (Juda2022 §2). ``0.0`` -> DSBC mode.
+    threshold : float or None
+        Distance threshold for early acceptance, as in :class:`MPSModel`.
+        ``None`` takes the best candidate of the scan.
     scan_fraction : float
         Fraction of the TI to scan per node, capped at the valid search window.
     rng_path : numpy.random.RandomState
@@ -820,7 +682,8 @@ def ds_simulate(
     boundary : str, optional
         ``"strict"`` (default) or ``"partial"`` search-window strategy.
     num_threads : int or None, optional
-        Threads for the node-wise DAG. ``None`` -> ``config.NUM_THREADS``.
+        Threads for the node-wise DAG. ``None`` -> ``config.NUM_THREADS``;
+        if that is also ``None``, Core uses its default (all available cores).
     rotation_map : numpy.ndarray or None, optional
         Canonical per-node rotation map, shape ``grid_shape +
         (no_of_angles(dim),)`` from :func:`gstools.mps.nonstationary.resolve_spec`.
@@ -840,6 +703,10 @@ def ds_simulate(
     from gstools.mps.training_image import Variable
 
     passes = exact_count(post_processing, minimum=0, context="post_processing")
+    if num_threads is not None:
+        num_threads = exact_count(
+            num_threads, minimum=0, context="num_threads"
+        )
     overrides = {}
     for var in (
         () if post_processing_variables is None else post_processing_variables
@@ -871,7 +738,7 @@ def ds_simulate(
     )
     model = MPSModel(
         training_image,
-        threshold=None if threshold == 0 else threshold,
+        threshold=threshold,
         scan_fraction=scan_fraction,
         boundary=boundary,
         scan_path=scan_path,
@@ -896,7 +763,16 @@ def ds_simulate(
 def _simulate_model(
     model, sim_shape, rng_path, rng_nodes, *, num_threads, **preparation
 ):
-    """Simulate with a validated configuration and resolved grid settings."""
+    """Simulate with a validated configuration and resolved grid settings.
+
+    ``num_threads=None`` falls back to ``gstools.config.NUM_THREADS``. When
+    that is ``None`` too, Core uses all available cores, as the other GSTools
+    backend functions do. The value is read once, so all passes agree.
+    """
+    if num_threads is None and config.NUM_THREADS is not None:
+        num_threads = exact_count(
+            config.NUM_THREADS, minimum=0, context="gstools.config.NUM_THREADS"
+        )
     return _DirectSamplingEngine(
         model, sim_shape, rng_path, rng_nodes, **preparation
-    ).run(num_threads=num_threads)
+    ).run(num_threads)

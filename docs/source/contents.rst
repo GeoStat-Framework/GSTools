@@ -9,5 +9,6 @@ Contents
    index
    tutorials
    api
+   mps_contracts
    authors
    changelog

@@ -571,7 +571,7 @@ def build_training_image(data: HESSData, args):
     ti_trend = data.ti_trend.astype(float)
     if args.clip_trend:
         ti_trend = np.clip(ti_trend, args.clip_trend[0], args.clip_trend[1])
-    return gs.TrainingImage(
+    return gs.mps.TrainingImage(
         [
             gs.mps.Variable(
                 "facies",

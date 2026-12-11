@@ -13,12 +13,16 @@ def read_only_copy(arr):
 
 
 def exact_count(value, *, minimum, context):
-    """Accept integers, bools and integral real floats without truncation.
+    """Return ``value`` as an int.
 
-    Integer types never pass through float64. Integral floats and bools remain
-    supported for compatibility; strings and non-integral/nonfinite reals do not.
+    Raises ``ValueError`` for bool, fractional, non-finite or text input and
+    for ``value < minimum``.
     """
-    if isinstance(value, (numbers.Integral, np.bool_)):
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(
+            f"{context} must be an integer, not a bool, got {value!r}"
+        )
+    if isinstance(value, numbers.Integral):
         result = int(value)
     elif isinstance(value, numbers.Real) and np.isfinite(value):
         result = int(value)

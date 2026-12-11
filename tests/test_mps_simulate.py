@@ -4,7 +4,6 @@ import unittest
 from unittest import mock
 
 import numpy as np
-import pytest
 from mps_fixtures import as_dict
 
 import gstools as gs
@@ -660,7 +659,7 @@ class TestPostProcessingSetup(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 ds(self.pos, seed=1)
         native.assert_not_called()
-        assert ds.rng._master_rng._ss.n_children_spawned == 0
+        self.assertEqual(ds.rng._master_rng._ss.n_children_spawned, 0)
 
     def test_engine_uses_the_models_resolved_post_ti(self):
         # The model resolves overrides once; the engine must not redo it.
@@ -704,15 +703,26 @@ if __name__ == "__main__":
     unittest.main()
 
 
-@pytest.mark.parametrize("dtype", [np.int64, np.uint64, np.float64])
-def test_explicit_path_checks_bounds_before_narrowing(dtype):
-    from gstools.mps.simulate import _build_path
+class TestSimulateEntryPoint(unittest.TestCase):
+    def test_explicit_path_checks_bounds_before_narrowing(self):
+        for dtype in [np.int64, np.uint64, np.float64]:
+            with self.subTest(dtype=dtype):
+                from gstools.mps.simulate import _build_path
 
-    unknown = np.ones(2, dtype=bool)
-    rng = np.random.RandomState(9)
-    with pytest.raises(ValueError, match="out-of-bounds"):
-        _build_path(unknown, np.array([[2**32], [1]], dtype=dtype), rng, (2,))
-    np.testing.assert_array_equal(
-        _build_path(unknown, np.array([[1.0], [0.0]]), rng, (2,)),
-        np.array([[1], [0]], dtype=np.intp),
-    )
+                unknown = np.ones(2, dtype=bool)
+                rng = np.random.RandomState(9)
+                with self.assertRaisesRegex(ValueError, "out-of-bounds"):
+                    _build_path(
+                        unknown,
+                        np.array([[2**32], [1]], dtype=dtype),
+                        rng,
+                        (2,),
+                    )
+                np.testing.assert_array_equal(
+                    _build_path(unknown, np.array([[1.0], [0.0]]), rng, (2,)),
+                    np.array([[1], [0]], dtype=np.intp),
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

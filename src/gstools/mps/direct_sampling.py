@@ -207,8 +207,10 @@ class DirectSampling(Field):
     Notes
     -----
     Thread resolution uses call-time ``num_threads``, then the instance
-    setting, then :any:`gstools.config.NUM_THREADS`, then one thread when
-    unset/falsy. Paths shorter than 512 nodes run serially. Within a fixed
+    setting, then :any:`gstools.config.NUM_THREADS`. When all are unset,
+    GSTools-Core uses its default worker count (all available cores, or
+    ``RAYON_NUM_THREADS``), as the other GSTools functions do.
+    ``num_threads=0`` runs serially. Paths shorter than 512 nodes run serially. Within a fixed
     supported build and dependency environment, fixed inputs and seed controls
     are intended to give identical results across DS thread counts. This does
     not promise bitwise identity across platforms or algorithm releases.
@@ -254,9 +256,6 @@ class DirectSampling(Field):
         self._cond_val = None
         self._cond_variable = None
         self._categorical_fields = set()
-        self._mv_mean = {}
-        self._mv_normalizer = {}
-        self._mv_trend = {}
         self.rng = RNG(_seed_value(seed, "seed"), seed_sequence=True)
         self._check_ti_names()
         for kind in ("mean", "normalizer", "trend"):
@@ -373,7 +372,6 @@ class DirectSampling(Field):
         self._check_conditioning_names()
         for kind in ("mean", "normalizer", "trend"):
             self._check_processing_names(getattr(self, kind))
-            self._check_processing_names(getattr(self, "_mv_" + kind) or None)
         if len(variables) == 1 and not isinstance(store, (list, tuple)):
             name, save = self.get_store_config(store)
             names, saves = [name], [save]
@@ -388,7 +386,7 @@ class DirectSampling(Field):
             )
         pos, shape = self.pre_pos(pos, mesh_type)
         # Reject non-finite grid coordinates before snapping, coordinate maps or
-        # stored field metadata can use them (audit DS15). Nonuniform *finite*
+        # stored field metadata can use them. Nonuniform *finite*
         # axes remain allowed; their spacing is interpreted in index space.
         for axis in self.pos:
             if not np.all(np.isfinite(np.asarray(axis, dtype=np.double))):
@@ -398,8 +396,8 @@ class DirectSampling(Field):
                 )
         _warn_nonuniform_axes(self.pos)
         # Resolve the MPSModel's grid-independent rotation/scale specs to
-        # canonical per-node maps now that the grid is known (Mariethoz2010
-        # §6.2). Non-callable arrays are re-validated here against the grid
+        # canonical per-node maps now that the grid is known (Mariethoz et al.
+        # 2010, Sect. 6.2). Non-callable arrays are re-validated here against the grid
         # shape, and callables are materialized and finiteness-checked.
         # Coordinate callables receive one flat array per axis (meshgridded in
         # C-order), so ``f(*grid_coords)`` yields one value per simulation node.
@@ -430,16 +428,6 @@ class DirectSampling(Field):
         zone_selector = (
             build_zone_selector(zones, shape, grid_coords) if zones else None
         )
-        active_mask = self._mps_model.active_mask
-        if active_mask is not None:
-            if active_mask.shape != tuple(shape):
-                raise ValueError(
-                    "DirectSampling: active_mask shape must match the simulation grid"
-                )
-            if active_mask.dtype != bool:
-                raise TypeError(
-                    "DirectSampling: active_mask must remain boolean"
-                )
         # Settings may have changed since set_condition. Reject invalid active
         # matrices before acquiring streams or entering native simulation.
         if self._cond_val is not None:
@@ -453,18 +441,12 @@ class DirectSampling(Field):
                 include_cleanup=self._mps_model.post_processing is not None,
             )
         conditions = self._conditions_to_grid(self.pos)
-        if active_mask is not None and conditions is not None:
-            if not active_mask[conditions[0]].all():
-                raise ValueError(
-                    "DirectSampling: hard conditions outside active_mask are not allowed"
-                )
-        # Validate the effective thread setting before acquiring control streams.
-        n_threads = (
-            num_threads if num_threads is not None else self._num_threads
-        )
-        if n_threads is not None:
-            n_threads = exact_count(
-                n_threads, minimum=0, context="DirectSampling.num_threads"
+        # The instance setting was checked when it was set.
+        if num_threads is None:
+            num_threads = self._num_threads
+        else:
+            num_threads = exact_count(
+                num_threads, minimum=0, context="DirectSampling.num_threads"
             )
         master_seed = _seed_value(seed, "seed")
         path_seed = _seed_value(path_seed, "path_seed")
@@ -491,7 +473,7 @@ class DirectSampling(Field):
             None,
             None,
             conditions=conditions,
-            num_threads=n_threads,
+            num_threads=num_threads,
             rotation_map=rotation_map,
             scale_map=scale_map,
             path=path,
@@ -521,7 +503,7 @@ class DirectSampling(Field):
             )
         out = []
         per_var = any(
-            isinstance(getattr(self, k), dict) or getattr(self, "_mv_" + k)
+            isinstance(getattr(self, k), dict)
             for k in ("mean", "normalizer", "trend")
         )
         for v, name, save in zip(variables, names, saves):
@@ -531,15 +513,9 @@ class DirectSampling(Field):
                 field = apply_mean_norm_trend(
                     self.pos,
                     np.array(field, dtype=np.double).reshape(self.field_shape),
-                    mean=self._mv_mean.get(
-                        v.name, self._per_variable("mean", v.name)
-                    ),
-                    normalizer=self._mv_normalizer.get(
-                        v.name, self._per_variable("normalizer", v.name)
-                    ),
-                    trend=self._mv_trend.get(
-                        v.name, self._per_variable("trend", v.name)
-                    ),
+                    mean=self._per_variable("mean", v.name),
+                    normalizer=self._per_variable("normalizer", v.name),
+                    trend=self._per_variable("trend", v.name),
                     mesh_type=self.mesh_type,
                     check_shape=False,
                 )
@@ -558,7 +534,7 @@ class DirectSampling(Field):
         return super().post_field(field, name, process, save)
 
     def _conditions_to_grid(self, axes):
-        """Snap conditioning points to nearest grid nodes (Mariethoz2010 §3 ¶12).
+        """Snap conditioning points to nearest grid nodes ([Mariethoz2010]_).
 
         Each point snaps to the nearest node along every axis (the lower index
         on ties). When two points snap to the same node, the conflict is
@@ -666,7 +642,7 @@ class DirectSampling(Field):
             ``{variable: numpy.ndarray}`` mapping (use ``numpy.nan`` for a
             variable that is not conditioned at a given point).
         """
-        # Conditioning updates are transactional (audit DS08): everything is
+        # Conditioning updates are transactional: everything is
         # converted and validated into locals first, and ``self._cond_pos`` /
         # ``self._cond_val`` are reassigned only after every check passes, so a
         # rejected update never corrupts the state a later simulation reuses.
@@ -764,7 +740,7 @@ class DirectSampling(Field):
         return int(missing.sum())
 
     def _check_penalty_codes(self, values_by_name, include_cleanup=True):
-        """Screen hard category codes against active penalty matrices (DS09).
+        """Screen hard category codes against active penalty matrices.
 
         A categorical penalty matrix is indexed by the hard code during the
         scan, so a non-integer, negative, or out-of-range code would silently
@@ -809,38 +785,6 @@ class DirectSampling(Field):
                     f"DirectSampling.set_condition: conditioning code for "
                     f"{name!r} (checked against {label})",
                 )
-
-    def set_mv_transforms(self, mean=None, normalizer=None, trend=None):
-        """Set per-variable post-processing transforms for multivariate simulations.
-
-        Only meaningful when the training image is multivariate. Variables not
-        listed here fall back to the instance-level ``self.mean``,
-        ``self.normalizer``, and ``self.trend``.
-
-        Parameters
-        ----------
-        mean : dict of {str: scalar or callable}, optional
-            Per-variable mean.
-        normalizer : dict of {str: Normalizer}, optional
-            Per-variable normalizer.
-        trend : dict of {str: scalar or callable}, optional
-            Per-variable trend (applied after denormalization).
-        """
-        from gstools.field.base import _set_mean_trend
-        from gstools.normalizer.tools import _check_normalizer
-
-        if mean is not None:
-            self._mv_mean = {
-                v: _set_mean_trend(m, self.dim) for v, m in mean.items()
-            }
-        if normalizer is not None:
-            self._mv_normalizer = {
-                v: _check_normalizer(n) for v, n in normalizer.items()
-            }
-        if trend is not None:
-            self._mv_trend = {
-                v: _set_mean_trend(t, self.dim) for v, t in trend.items()
-            }
 
     def _check_ti_names(self):
         """Reject variable names that collide with an attribute other than a stored field."""

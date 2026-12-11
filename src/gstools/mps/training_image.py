@@ -16,9 +16,7 @@ import warnings
 import numpy as np
 
 # gstools.mps._core checks the installed gstools_core MPS interface.
-from gstools.mps._core import mps_dist_block
 from gstools.mps._validation import _validate_real_data, exact_count
-from gstools.mps.distance import compute_node_weights
 
 __all__ = ["Variable", "TrainingImage"]
 
@@ -39,7 +37,7 @@ def _data_range(arr):
 
     Integer extrema are subtracted as Python integers before float conversion.
     Floating extrema are each widened before subtraction, so their dtype cannot
-    overflow the subtraction (audit DS02): e.g. ``int8`` ``[-128, 127]`` yields
+    overflow the subtraction: e.g. ``int8`` ``[-128, 127]`` yields
     ``255`` rather than the ``1`` that ``int8(127) - int8(-128)`` wraps to, and
     ``float32`` extrema do not saturate to ``inf``. A genuinely non-constant
     range that still exceeds float64 is a hard error rather than a silent
@@ -214,10 +212,9 @@ class Variable:
 
     Parameters
     ----------
-    name : str or None
-        Valid Python identifier (unique within a TrainingImage). ``None`` is
-        reserved for the anonymous variable created by univariate
-        ``TrainingImage`` sugar — not for direct user construction.
+    name : str
+        Valid Python identifier, unique within a TrainingImage. A bare array
+        passed to :class:`TrainingImage` becomes a variable named ``"field"``.
     data : numpy.ndarray
         n-D array. Copied defensively at construction.
     categorical : bool, optional
@@ -384,7 +381,7 @@ class Variable:
 
     @property
     def name(self):
-        """:class:`str` or None: Variable name."""
+        """:class:`str`: Variable name."""
         return self._name
 
     @property
@@ -439,7 +436,7 @@ class Variable:
 
     @property
     def distance_power(self):
-        """:class:`float`: Spatial-decay exponent δ for node weighting (Mariethoz2010 Eq. 3)."""
+        """:class:`float`: Spatial-decay exponent δ for node weighting [Mariethoz2010]_."""
         return self._distance_power
 
     @property
@@ -539,7 +536,7 @@ class TrainingImage:
         for the required shape and category codes.
     distance_power : :class:`float`, optional
         Exponent δ for spatial-decay weighting of neighbours
-        (Mariethoz2010 Eq. 3). Applied to **all** distance types.
+        [Mariethoz2010]_. Applied to **all** distance types.
         ``0.0`` → uniform weights (oracle-compatible default).
         ``1.0`` → closer neighbours weighted more heavily. Bare-array
         (univariate) sugar only — set it on each :class:`Variable` otherwise.
@@ -601,10 +598,6 @@ class TrainingImage:
                 "non-empty list of Variable objects (multivariate)."
             )
         names = [v.name for v in var_list]
-        if any(n is None for n in names):
-            raise ValueError(
-                "TrainingImage: Variable names must not be None in a Variable list."
-            )
         if len(set(names)) != len(names):
             raise ValueError(
                 f"TrainingImage: Variable names must be unique, got {names!r}."
@@ -632,8 +625,8 @@ class TrainingImage:
                 "Either specify weight on every Variable or on none."
             )
         else:
-            # Normalize after scaling by the largest positive weight (audit
-            # DS15): summing raw weights first overflows to inf for large finite
+            # Normalize after scaling by the largest positive weight:
+            # summing raw weights first overflows to inf for large finite
             # inputs such as [1e308, 1e308] and then normalizes to [0, 0],
             # violating the sum-to-one joint-distance contract. Dividing by the
             # max keeps every term in [0, 1]; the result is invariant to a
@@ -660,12 +653,7 @@ class TrainingImage:
 
     @property
     def _sole_variable(self):
-        """The single Variable of a univariate TI, by whatever key it has.
-
-        A univariate TI built from a named ``Variable`` is keyed by that name,
-        not ``None``, so the univariate conveniences must look the variable up
-        by identity rather than assuming the ``None`` key (audit DS12).
-        """
+        """The single Variable of a univariate TI, whatever its name."""
         return next(iter(self._var_map.values()))
 
     @property
@@ -824,281 +812,6 @@ class TrainingImage:
                 "TIs. Use ti.variable(name).distance_power."
             )
         return self._sole_variable.distance_power
-
-    # ------------------------------------------------------------------
-    # Distance
-    # ------------------------------------------------------------------
-
-    def _dispatch_metric(
-        self,
-        categorical,
-        p_norm,
-        vp_norm,
-        d_max,
-        de_sim,
-        all_de_ti,
-        w,
-        has_nan=False,
-        penalty_matrix=None,
-    ):
-        """Select and call the right vectorized distance function.
-
-        Parameters
-        ----------
-        categorical : bool
-        p_norm : float or None
-        vp_norm : float or None
-        d_max : float or None
-        de_sim : numpy.ndarray, shape (n,)
-        all_de_ti : numpy.ndarray, shape (max_scan, n)
-        w : numpy.ndarray, shape (n,)
-        has_nan : bool, optional
-            Force masked comparison; NaNs in supplied events enable it
-            automatically. Comparable weights are renormalized per candidate.
-            A masked candidate with zero weight support has infinite distance.
-
-        Returns
-        -------
-        numpy.ndarray, shape (max_scan,)
-            Per-candidate distance. With normalized weights, categorical and
-            variation scores lie in [0, 1]. Lp scores can exceed one for SG
-            values outside the TI range. No comparable masked weight gives inf.
-        """
-        # The Rust block distance gathers candidates from a flat TI via base +
-        # lag indices. `all_de_ti` is already a materialized (max_scan, n)
-        # block, so it is passed as a flat "TI" with row-start bases and
-        # column-index lags: entry [i, j] reads all_de_ti[i, j]. Metric
-        # precedence: categorical, then Lp, then variation.
-        de = np.asarray(de_sim, dtype=np.float64)
-        block = np.ascontiguousarray(all_de_ti, dtype=np.float64)
-        m, n = block.shape
-        if m == 0:
-            return np.zeros(0)
-        ti_flat = block.ravel()
-        base = np.arange(m, dtype=np.int64) * n
-        lags = np.arange(n, dtype=np.int64)
-        w = np.asarray(w, dtype=np.float64)
-        if categorical and penalty_matrix is not None:
-            _check_category_codes(de, len(penalty_matrix), "SG event")
-            _check_category_codes(block, len(penalty_matrix), "TI event")
-            support = np.isfinite(block)
-            # NaNs have no matrix index: use zero only for the unused lookup.
-            codes = np.where(support, block, 0).astype(np.intp)
-            cost = penalty_matrix[de.astype(np.intp)[None, :], codes]
-            total = np.sum(np.where(support, cost * w, 0.0), axis=1)
-            if has_nan:
-                surviving = np.sum(support * w, axis=1)
-                return np.divide(
-                    total,
-                    surviving,
-                    out=np.full(m, np.inf),
-                    where=surviving > 0,
-                )
-            return total
-        if categorical:
-            metric = {"kind": "categorical"}
-        elif p_norm is not None:
-            metric = {"kind": "lp", "p": float(p_norm)}
-        else:
-            metric = {"kind": "variation", "p": float(vp_norm)}
-        event = {"values": de, "lags": lags, "weights": w}
-        return np.asarray(
-            mps_dist_block(
-                event,
-                ti_flat,
-                base,
-                metric,
-                masked=bool(has_nan),
-                d_max=None if categorical else d_max,
-            )
-        )
-
-    def adjust_value(self, ti_val, data_event_sim, data_event_ti, var=None):
-        """Adjust matched TI value before assignment to SG.
-
-        For ``distance="variation"``, applies the mean-shift correction
-        (Mariethoz2010 Eq. 9) over the common finite SG/TI support.
-        Empty common support applies zero shift; nonfinite arithmetic raises.
-        For all other metrics returns *ti_val* unchanged.
-
-        Parameters
-        ----------
-        ti_val : float
-            Raw value at the matched TI node.
-        data_event_sim : array-like
-            SG data event (used to compute Z̄(x_i)).
-        data_event_ti : array-like
-            TI data event (used to compute Z̄(y)).
-        var : str or None, optional
-            Variable name for multivariate TIs. ``None`` selects the sole
-            univariate variable.
-
-        Returns
-        -------
-        float
-        """
-        v = (
-            self.variable()
-            if var is None and len(self._variables) == 1
-            else self.variable(var)
-        )
-        _validate_real_data(ti_val, v.categorical, "TI center")
-        _validate_real_data(data_event_sim, v.categorical, "SG event")
-        _validate_real_data(data_event_ti, v.categorical, "TI event")
-        if v.variation_p_norm is None or v.categorical:
-            return ti_val
-        sim = np.asarray(data_event_sim, dtype=np.float64)
-        ti = np.asarray(data_event_ti, dtype=np.float64)
-        if sim.ndim != 1 or sim.shape != ti.shape:
-            raise ValueError(
-                "adjust_value: events must be equal-length 1-D arrays"
-            )
-        if (
-            np.isinf(sim).any()
-            or np.isinf(ti).any()
-            or not np.isfinite(ti_val)
-        ):
-            raise ValueError(
-                "adjust_value: infinite events or nonfinite center"
-            )
-        support = np.isfinite(sim) & np.isfinite(ti)
-        with np.errstate(over="ignore", invalid="ignore"):
-            shift = (
-                np.mean(sim[support] - ti[support]) if support.any() else 0.0
-            )
-            result = float(ti_val + shift)
-        if not np.isfinite(result):
-            raise ValueError(
-                "adjust_value: mean shift/result exceeds float64; rescale data"
-            )
-        return result
-
-    def vec_distance_var(
-        self,
-        var,
-        de_sim,
-        all_de_ti,
-        cond_mask=None,
-        cond_weight=None,
-        lag_norms=None,
-        weights=None,
-        has_nan=False,
-    ):
-        """Vectorized distance for one variable over all TI scan candidates.
-
-        Candidate distances are computed by GSTools-Core Rust block kernels;
-        Python prepares node weights and the candidate array.
-
-        Parameters
-        ----------
-        var : str or None
-            Variable name (str for multivariate TIs; None for univariate internal).
-        de_sim : array-like, shape (n,)
-            SG data event for this variable.
-        all_de_ti : array-like, shape (max_scan, n)
-            TI data events for every scan candidate.
-        cond_mask : array-like of bool, optional
-        cond_weight : float or None, optional
-            Conditioning multiplier; None uses the Variable configuration.
-        lag_norms : array-like, shape (n,), optional
-        weights : numpy.ndarray, optional
-            Pre-computed node weights. If given, skips the internal
-            ``compute_node_weights`` call.
-        has_nan : bool, optional
-            Force masked comparison; NaNs in supplied events enable it
-            automatically. Comparable weights are renormalized per candidate.
-            A masked candidate with zero weight support has infinite distance.
-
-        Returns
-        -------
-        numpy.ndarray, shape (max_scan,)
-            Per-candidate distance. With normalized weights, categorical and
-            variation scores lie in [0, 1]. Lp scores can exceed one for SG
-            values outside the TI range. No comparable masked weight gives inf.
-        """
-        v = (
-            self.variable()
-            if var is None and len(self._variables) == 1
-            else self.variable(var)
-        )
-        _validate_real_data(de_sim, v.categorical, "SG event")
-        _validate_real_data(all_de_ti, v.categorical, "TI events")
-        de_sim = np.asarray(de_sim, dtype=np.float64)
-        all_de_ti = np.asarray(all_de_ti, dtype=np.float64)
-        if (
-            de_sim.ndim != 1
-            or all_de_ti.ndim != 2
-            or all_de_ti.shape[1] != de_sim.size
-        ):
-            raise ValueError(
-                "vec_distance_var: expected (n,) event and (candidates, n) block"
-            )
-        if np.isinf(de_sim).any() or np.isinf(all_de_ti).any():
-            raise ValueError(
-                "vec_distance_var: infinite event values are invalid"
-            )
-        n = len(de_sim)
-        if cond_weight is None:
-            cond_weight = v.cond_weight
-        if not np.isfinite(cond_weight) or cond_weight < 0:
-            raise ValueError(
-                "vec_distance_var: cond_weight must be finite and nonnegative"
-            )
-        for name, value in (
-            ("cond_mask", cond_mask),
-            ("lag_norms", lag_norms),
-            ("weights", weights),
-        ):
-            if value is not None and np.shape(value) != (n,):
-                raise ValueError(
-                    f"vec_distance_var: {name} must have shape ({n},)"
-                )
-        if lag_norms is not None:
-            _validate_real_data(lag_norms, False, "lag_norms")
-        if weights is not None:
-            _validate_real_data(weights, False, "weights")
-        if lag_norms is not None and (
-            not np.isfinite(lag_norms).all()
-            or np.any(np.asarray(lag_norms) < 0)
-        ):
-            raise ValueError(
-                "vec_distance_var: lag_norms must be finite and nonnegative"
-            )
-        w = (
-            np.asarray(weights, dtype=float)
-            if weights is not None
-            else compute_node_weights(
-                n, lag_norms, v.distance_power, cond_mask, cond_weight
-            )
-        )
-        with np.errstate(over="ignore"):
-            finite_total = np.isfinite(w.sum())
-        if not np.isfinite(w).all() or np.any(w < 0) or not finite_total:
-            raise ValueError(
-                "vec_distance_var: weights must be finite and nonnegative"
-            )
-        defined = np.isfinite(de_sim)
-        if not defined.all():
-            de_sim, all_de_ti, w = (
-                de_sim[defined],
-                all_de_ti[:, defined],
-                w[defined],
-            )
-            has_nan = True
-        if de_sim.size == 0:
-            return np.zeros(len(all_de_ti))
-        # Missingness belongs to the supplied block, not only the original TI.
-        return self._dispatch_metric(
-            v.categorical,
-            v.p_norm,
-            v.variation_p_norm,
-            v.d_max,
-            de_sim,
-            all_de_ti,
-            w,
-            has_nan=has_nan or np.isnan(all_de_ti).any(),
-            penalty_matrix=v.penalty_matrix,
-        )
 
     def __repr__(self):
         if self._multivariate:

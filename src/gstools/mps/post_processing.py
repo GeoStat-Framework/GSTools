@@ -116,7 +116,7 @@ def _overrides_repr(overrides):
 
 
 class PostProcessing:
-    """Post-processing passes of Direct Sampling (Meerschman2013 §4).
+    """Post-processing passes of Direct Sampling [Meerschman2013]_.
 
     After the main pass, each post-processing pass re-simulates every
     non-conditioning node against a fully informed neighbourhood, with the

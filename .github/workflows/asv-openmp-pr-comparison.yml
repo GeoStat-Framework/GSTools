@@ -41,7 +41,6 @@ jobs:
             pyproject.toml \
             asv.conf.json \
             asv.openmp.conf.json \
-            .github/actions/core-wheel \
             .github/workflows/asv-openmp-pr-comparison.yml \
             .github/workflows/asv-benchmark-publish.yml
           then
@@ -77,10 +76,6 @@ jobs:
         run: |
           conda install -n gstools-asv-driver -y -c conda-forge pip
           python -m pip install --upgrade pip asv
-
-      - name: Build Core grouped API 8 for PR 428
-        if: github.event_name == 'pull_request' && github.event.number == 428
-        uses: ./.github/actions/core-wheel
 
       - name: Configure PR commits and ASV branches
         env:

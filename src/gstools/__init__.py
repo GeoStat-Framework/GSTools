@@ -154,6 +154,7 @@ from gstools import (  # noqa: I001
     covmodel,
     field,
     krige,
+    mps,
     cokriging,
     normalizer,
     random,
@@ -287,15 +288,3 @@ __all__ += [
     "to_vtk_structured",
     "to_vtk_unstructured",
 ]
-
-
-_MPS_ALIASES = ("DirectSampling", "MPSModel", "TrainingImage")
-
-
-def __getattr__(name):
-    if name == "mps" or name in _MPS_ALIASES:
-        from importlib import import_module
-
-        mps = import_module("gstools.mps")
-        return mps if name == "mps" else getattr(mps, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

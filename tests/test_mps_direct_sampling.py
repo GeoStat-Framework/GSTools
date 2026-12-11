@@ -289,7 +289,7 @@ class TestDirectSampling(unittest.TestCase):
         self.assertTrue(set(np.unique(field)).issubset({0.0, 1.0}))
 
     def test_gstools_namespace(self):
-        self.assertIs(gs.TrainingImage, gs.mps.TrainingImage)
+        self.assertFalse(hasattr(gs, "TrainingImage"))
         self.assertFalse(hasattr(gs, "Variable"))
         self.assertIs(gs.mps.DirectSampling, DirectSampling)
         self.assertIs(gs.mps.TrainingImage, TrainingImage)

@@ -16,15 +16,12 @@ collision — a 1-D grid whose length equals ``n_comp`` — raises, naming both
 interpretations.
 
 Callables follow the GSTools mean/trend convention: invoked ``f(*pos)`` with one
-flat coordinate array per dimension, returning ``(n_nodes,)`` (broadcast across
-components) or ``(n_nodes, n_comp)`` (the trailing component axis is what
-per-node indexing consumes).
+flat coordinate array per dimension, returning ``(n_nodes,)`` (one value per
+node, expanded like a scalar) or ``(n_nodes, n_comp)``.
 
 It also resolves zonation (:func:`resolve_where` / :func:`build_zone_selector`,
-mapping each node to its ``Zone``), and is **stricter** than the upstream source
-on rotation/scale: all resolved values must be finite, and ``scale`` must
-additionally be strictly positive (the upstream ``> 0`` check alone admits
-``+inf``).
+mapping each node to its ``Zone``). All resolved rotation and scale values
+must be finite, and scales must be positive.
 """
 
 import numpy as np
@@ -56,20 +53,33 @@ def _stationary_view(values, grid_shape, n_comp):
     )
 
 
-def _materialize_callable(func, grid_shape, n_comp, pos, name):
+def _per_node_scalar(values, grid_shape, n_comp, angles):
+    """Expand one value per node to ``grid_shape + (n_comp,)``.
+
+    For angles the value is the first rotation angle and the others are zero,
+    as in :func:`gstools.tools.geometric.set_angles`; otherwise every
+    component gets the value.
+    """
+    values = np.asarray(values, dtype=np.float64).reshape(grid_shape + (1,))
+    if not angles:
+        return np.broadcast_to(values, grid_shape + (n_comp,))
+    full = np.zeros(grid_shape + (n_comp,), dtype=np.float64)
+    if n_comp:
+        full[..., :1] = values
+    return full
+
+
+def _materialize_callable(func, grid_shape, n_comp, pos, name, angles):
     """Evaluate a coordinate callable once and reshape to canonical form."""
     n_nodes = int(np.prod(grid_shape))
     vals = np.asarray(func(*pos), dtype=np.float64)
     if vals.shape == (n_nodes,):
-        return np.broadcast_to(
-            np.ascontiguousarray(vals).reshape(grid_shape + (1,)),
-            grid_shape + (n_comp,),
-        )
+        return _per_node_scalar(vals, grid_shape, n_comp, angles)
     if vals.shape == (n_nodes, n_comp):
         return np.ascontiguousarray(vals).reshape(grid_shape + (n_comp,))
     raise ValueError(
         f"MPSModel: the {name} callable must return shape ({n_nodes},) "
-        f"(one value per node, broadcast across components) or "
+        f"(one value per node) or "
         f"({n_nodes}, {n_comp}) (per-node components); got {vals.shape!r}."
     )
 
@@ -95,11 +105,12 @@ def resolve_spec(
     positive : bool, optional
         Require all resolved values strictly positive (scale). Default: False.
     angles : bool, optional
-        Rotation convention for a **scalar** spec: when True, a scalar sets
-        only the first rotation plane (remaining angles zero), matching
-        :func:`gstools.tools.geometric.set_angles`; when False a scalar fills
-        all components (a scalar scale dilates every axis). Default: False.
-        Only affects the scalar case; vectors/maps/callables are unchanged.
+        Rotation convention: when True, a single value (a scalar, a per-node
+        map shaped like the grid, or a callable returning one value per node)
+        sets only the first rotation angle and the others are zero, as in
+        :func:`gstools.tools.geometric.set_angles`. When False a single value
+        fills every component (a scalar scale dilates every axis).
+        Default: False.
 
     Returns
     -------
@@ -114,7 +125,9 @@ def resolve_spec(
         return None, True
     grid_shape = tuple(int(s) for s in grid_shape)
     if callable(spec):
-        arr = _materialize_callable(spec, grid_shape, n_comp, pos, name)
+        arr = _materialize_callable(
+            spec, grid_shape, n_comp, pos, name, angles
+        )
         _check_finite(arr, name)
         if positive:
             _check_positive(arr, name)
@@ -146,10 +159,7 @@ def resolve_spec(
     if is_stationary_form:
         return _stationary_view(arr, grid_shape, n_comp), True
     if is_grid_scalar:
-        return (
-            np.broadcast_to(arr[..., None], grid_shape + (n_comp,)),
-            False,
-        )
+        return _per_node_scalar(arr, grid_shape, n_comp, angles), False
     if is_grid_full:
         return arr, False
     raise ValueError(

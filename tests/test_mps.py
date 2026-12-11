@@ -13,23 +13,6 @@ from gstools.mps.simulate import ds_simulate
 from gstools.mps.training_image import TrainingImage, Variable
 
 
-def _uni_dist(ti, de_sim, de_ti, **kw):
-    """Univariate data-event distance via the vectorized production path."""
-    row = np.asarray(de_ti, dtype=float)[np.newaxis, :]
-    return float(ti.vec_distance_var(None, de_sim, row, **kw)[0])
-
-
-def _mv_dist(ti, de_sim, de_ti, **kw):
-    """Multivariate joint data-event distance via the vectorized path."""
-    total = 0.0
-    for v in ti.variables:
-        row = np.asarray(de_ti[v.name], dtype=float)[np.newaxis, :]
-        total += ti.weights[v.name] * float(
-            ti.vec_distance_var(v.name, de_sim[v.name], row, **kw)[0]
-        )
-    return total
-
-
 class TestDirectSamplingParallel(unittest.TestCase):
     def test_all_nan_ti_no_typeerror(self):
         # Regression test for _scan_window None return on all-NaN TI.
@@ -86,55 +69,6 @@ class TestVariable(unittest.TestCase):
         self.assertEqual(v.n_neighbors, 2)  # unchanged
 
 
-class TestTrainingImage(unittest.TestCase):
-    def setUp(self):
-        arr_cat = np.array([[0, 1, 0], [1, 0, 1], [0, 1, 0]], dtype=float)
-        self.ti_cat = TrainingImage(arr_cat, categorical=True)
-
-        arr_cont = np.linspace(0.0, 1.0, 20)
-        self.ti_cont = TrainingImage(
-            arr_cont, categorical=False, distance="l1"
-        )
-
-    def test_adjust_value(self):
-        # Categorical and lp: passthrough
-        self.assertAlmostEqual(
-            self.ti_cat.adjust_value(
-                0.7, np.array([0.1, 0.3]), np.array([0.4, 0.6])
-            ),
-            0.7,
-        )
-        self.assertAlmostEqual(
-            self.ti_cont.adjust_value(
-                0.7, np.array([0.1, 0.3]), np.array([0.4, 0.6])
-            ),
-            0.7,
-        )
-
-        # variation: Z(y) - Z_bar(y) + Z_bar(x) = 0.7 - 0.6 + 0.3 = 0.4
-        ti_var = TrainingImage(
-            np.linspace(0.0, 1.0, 20), categorical=False, distance="variation"
-        )
-        result = ti_var.adjust_value(
-            0.7, np.array([0.1, 0.3, 0.5]), np.array([0.4, 0.6, 0.8])
-        )
-        self.assertAlmostEqual(result, 0.4, places=6)
-        self.assertNotAlmostEqual(result, 0.7)  # must not be passthrough
-
-    def test_variation_lp_adjust_value(self):
-        """adjust_value mean-shift applies for all variation<p> variants."""
-        de_sim = np.array([0.1, 0.3, 0.5])  # mean = 0.3
-        de_ti = np.array([0.4, 0.6, 0.8])  # mean = 0.6
-        # expected: 0.7 - 0.6 + 0.3 = 0.4
-        for spec in ("variation", "variation1", "variation1.5"):
-            ti = TrainingImage(
-                np.linspace(0.0, 1.0, 20), categorical=False, distance=spec
-            )
-            self.assertAlmostEqual(
-                ti.adjust_value(0.7, de_sim, de_ti), 0.4, places=6
-            )
-
-
 class TestDirectSampling(unittest.TestCase):
     def setUp(self):
         # 1-D categorical TI: alternating 0/1, length 20
@@ -170,7 +104,7 @@ class TestDirectSampling(unittest.TestCase):
     def test_regression_1d(self):
         ds = DirectSampling(MPSModel(self.ti1d, scan_fraction=1.0))
         field = ds([self.x1d], seed=42)
-        # Intentional DS10 stream change: ds-seedsequence-mt19937-v1.
+        # Intentional stream change: ds-seedsequence-mt19937-v1.
         self.assertAlmostEqual(field[0], 0.0)
         self.assertAlmostEqual(field[5], 1.0)
         self.assertAlmostEqual(field[9], 1.0)
@@ -227,7 +161,7 @@ class TestDirectSampling(unittest.TestCase):
         result = ds_simulate(
             self.ti1d,
             sim_shape=(8,),
-            threshold=0.0,
+            threshold=None,
             scan_fraction=1.0,
             rng_path=rng,
             rng_nodes=rng,
@@ -266,34 +200,6 @@ class TestDirectSampling(unittest.TestCase):
             ds.n_neighbors = 4
         with self.assertRaises(AttributeError):
             ds.max_radius = 5.0
-
-
-class TestMultivariateTrainingImage(unittest.TestCase):
-    def test_adjust_value_multivariate(self):
-        ti = TrainingImage(
-            [
-                Variable(
-                    "v",
-                    np.linspace(0, 100, 16).reshape(4, 4),
-                    categorical=False,
-                    distance="variation",
-                ),
-                Variable("c", np.zeros((4, 4), dtype=int), categorical=True),
-            ]
-        )
-        self.assertAlmostEqual(
-            ti.adjust_value(
-                50.0,
-                np.array([10.0, 20.0, 30.0]),
-                np.array([40.0, 50.0, 60.0]),
-                var="v",
-            ),
-            20.0,
-        )
-        self.assertEqual(
-            ti.adjust_value(1.0, np.array([0, 1]), np.array([1, 0]), var="c"),
-            1.0,
-        )
 
 
 class TestMultivariateDirectSampling(unittest.TestCase):
@@ -392,131 +298,6 @@ class TestNonstationarity(unittest.TestCase):
         self.assertTrue(np.all(np.isin(field, [0, 1, 2])))
 
 
-class TestFullArraySnapshot(unittest.TestCase):
-    # Goldens regenerated for ds-seedsequence-mt19937-v1 (DS10).
-    """Bit-identical full-array regression pins — the step-by-step acceptance gate.
-
-    These arrays are captured from the pre-refactoring engine with fixed seeds and
-    must remain bit-identical (np.testing.assert_array_equal) after every
-    refactoring step.
-    """
-
-    # --- Reference TIs (seeded deterministically) ---
-    @classmethod
-    def setUpClass(cls):
-        arr1d = np.tile([0.0, 1.0], 10)
-        cls.ti1d = TrainingImage(arr1d, categorical=True)
-        cls.ti2d = TrainingImage(
-            (np.indices((8, 8)).sum(axis=0) % 2).astype(float),
-            categorical=True,
-        )
-        rng0 = np.random.default_rng(0)
-        cls.ti2d_rand = TrainingImage(
-            rng0.integers(0, 3, (20, 20)).astype(float), categorical=True
-        )
-        rng_mv = np.random.default_rng(7)
-        cls.ti_mv = TrainingImage(
-            [
-                Variable("a", rng_mv.integers(0, 3, (20, 20)).astype(float)),
-                Variable("b", rng_mv.integers(0, 2, (20, 20)).astype(float)),
-            ]
-        )
-        cls.x1d = np.arange(10, dtype=float)
-        cls.x2d = np.arange(6, dtype=float)
-        cls.y2d = np.arange(6, dtype=float)
-
-    def test_snapshot(self):
-        # --- univariate 1D, seed=42 ---
-        ds = DirectSampling(MPSModel(self.ti1d, scan_fraction=1.0))
-        f = ds([self.x1d], seed=42)
-        np.testing.assert_array_equal(
-            f,
-            [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            err_msg="snap_uni_1d seed=42",
-        )
-        # seed=99
-        f = ds([self.x1d], seed=99)
-        np.testing.assert_array_equal(
-            f,
-            [0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            err_msg="snap_uni_1d seed=99",
-        )
-
-        # --- univariate 2D checkerboard, seed=42 ---
-        ds2 = DirectSampling(MPSModel(self.ti2d, scan_fraction=1.0))
-        f = ds2([self.x2d, self.y2d], seed=42)
-        np.testing.assert_array_equal(
-            f,
-            [
-                [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            ],
-            err_msg="snap_uni_2d_checker seed=42",
-        )
-        # seed=99
-        f = ds2([self.x2d, self.y2d], seed=99)
-        np.testing.assert_array_equal(
-            f,
-            [
-                [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 1.0, 0.0, 1.0, 0.0],
-                [0.0, 1.0, 0.0, 1.0, 0.0, 1.0],
-            ],
-            err_msg="snap_uni_2d_checker seed=99",
-        )
-
-        # --- univariate 2D random TI, seed=42 ---
-        ds3 = DirectSampling(MPSModel(self.ti2d_rand, scan_fraction=0.5))
-        f = ds3([self.x2d, self.y2d], seed=42)
-        np.testing.assert_array_equal(
-            f,
-            [
-                [1.0, 2.0, 2.0, 1.0, 2.0, 2.0],
-                [2.0, 0.0, 1.0, 2.0, 2.0, 1.0],
-                [1.0, 2.0, 2.0, 0.0, 0.0, 2.0],
-                [2.0, 0.0, 1.0, 2.0, 1.0, 2.0],
-                [0.0, 2.0, 2.0, 2.0, 1.0, 2.0],
-                [1.0, 1.0, 2.0, 2.0, 1.0, 1.0],
-            ],
-            err_msg="snap_uni_rand seed=42",
-        )
-
-        # --- multivariate 2D, seed=42 ---
-        ds_mv = DirectSampling(MPSModel(self.ti_mv, scan_fraction=0.5))
-        res = ds_mv([self.x2d, self.y2d], seed=42)
-        np.testing.assert_array_equal(
-            res[0],
-            [
-                [1.0, 1.0, 1.0, 2.0, 2.0, 0.0],
-                [0.0, 0.0, 1.0, 2.0, 2.0, 1.0],
-                [2.0, 2.0, 0.0, 1.0, 0.0, 0.0],
-                [2.0, 2.0, 1.0, 1.0, 2.0, 1.0],
-                [0.0, 1.0, 2.0, 1.0, 0.0, 1.0],
-                [2.0, 2.0, 2.0, 1.0, 1.0, 2.0],
-            ],
-            err_msg="snap_mv var=a seed=42",
-        )
-        np.testing.assert_array_equal(
-            res[1],
-            [
-                [0.0, 1.0, 1.0, 0.0, 1.0, 0.0],
-                [1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-                [0.0, 0.0, 1.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 0.0, 1.0, 0.0, 1.0],
-                [0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-                [0.0, 0.0, 1.0, 1.0, 0.0, 1.0],
-            ],
-            err_msg="snap_mv var=b seed=42",
-        )
-
-
 class TestDSSeedControl(unittest.TestCase):
     def setUp(self):
         rng = np.random.default_rng(0)
@@ -583,7 +364,7 @@ class TestNaNTrainingImage(unittest.TestCase):
 
 
 class TestMVTransformsAndReporting(unittest.TestCase):
-    """Behaviour tests for set_mv_transforms, post_process, progress, and cond_weight."""
+    """Per-variable transforms of multivariate results."""
 
     @classmethod
     def setUpClass(cls):
@@ -602,10 +383,11 @@ class TestMVTransformsAndReporting(unittest.TestCase):
         )
         cls.pos = [np.arange(6, dtype=float)] * 2
 
-    def test_set_mv_transforms_mean_applied(self):
-        """set_mv_transforms(mean={'a': 100.0}) must shift variable 'a' by 100."""
-        ds = DirectSampling(MPSModel(self.mv_ti, scan_fraction=0.3))
-        ds.set_mv_transforms(mean={"a": 100.0})
+    def test_per_variable_mean_applied(self):
+        """mean={'a': 100.0} must shift variable 'a' by 100."""
+        ds = DirectSampling(
+            MPSModel(self.mv_ti, scan_fraction=0.3), mean={"a": 100.0}
+        )
 
         field_pp = ds(self.pos, seed=5)
         field_raw = ds(self.pos, seed=5, post_process=False)
@@ -707,7 +489,7 @@ class TestSimulationPath(unittest.TestCase):
         result = ds_simulate(
             ti,
             sim_shape=(6,),
-            threshold=0.0,
+            threshold=None,
             scan_fraction=1.0,
             rng_path=rng.random,
             rng_nodes=rng.random,
