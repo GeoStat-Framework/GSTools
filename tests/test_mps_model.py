@@ -544,7 +544,6 @@ class TestPostProcessingOverrides(unittest.TestCase):
         ti = self._two_variable_ti()
         for fields in (
             {"n_neighbors": 0},
-            {"max_radius": 0.5},
             {"distance": "bogus"},
             {"penalty_matrix": [[0, 1], [1, 0]]},  # continuous variable
         ):

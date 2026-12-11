@@ -17,7 +17,8 @@ page demonstrates this on the bundled Strebelle channel TI with a bit-for-bit
 equality check across 1, 2, and 4 threads.
 
 Thread resolution uses the call-time ``num_threads`` (used here), then
-``gs.config.NUM_THREADS``; if neither is set, one thread is used.
+``gs.config.NUM_THREADS``; if neither is set, GSTools-Core uses all
+available cores.
 
 .. note::
 

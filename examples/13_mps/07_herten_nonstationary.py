@@ -13,15 +13,16 @@ multivariate co-simulation. This example changes rotation only. Separate example
 demonstrate scale.
 
 The angle ranges from 0 to -12 degrees across the x samples of the 8 m-wide crop.
-The positive threshold 0.05 accepts approximate matches; the library default
-(``threshold=None``) takes the best candidate within the scan budget. One cleanup
-pass revisits simulated nodes using their current neighborhoods; see
+This example uses a threshold of 0.05 to accept approximate matches. The
+default, ``threshold=None``, selects the best candidate within the scan budget.
+See :ref:`mps-contracts`. One cleanup pass revisits simulated nodes using their
+current neighborhoods. See
 :ref:`sphx_glr_examples_13_mps_16_post_processing_cleanup.py`.
 Continue with :ref:`sphx_glr_examples_13_mps_08_channel_strebelle_radial.py`
 for radial geometry, then :ref:`sphx_glr_examples_13_mps_09_multivariate_context.py`
 for multiple variables.
 
-**The default preview displays a precomputed realization.** It
+**The default preview displays a curated figure from a prior simulation.** It
 uses no network and performs no new numerical validation. To regenerate both
 22,400-cell simulations explicitly, run from any working directory::
 
@@ -32,7 +33,7 @@ uses no network and performs no new numerical validation. To regenerate both
 The output directory must be new. ``GSTOOLS_MPS_HERTEN_THREADS`` optionally changes
 the requested two threads and is recorded in provenance. Regeneration may take
 several minutes. It writes validated raw fields, a figure, and a manifest with
-parameters and the GSTools commit and checksum of the ``gstools.mps`` sources. Fixed-seed repetition is supported within
+parameters, source and binary identity. Fixed-seed repetition is supported within
 a fixed build/dependency environment, without claiming portable byte identity or
 that the two fields are geometric warps of each other.
 
@@ -47,9 +48,9 @@ reservoir and aquifer analogs*, Scientific Data 2, 150033,
 The section-to-NPZ conversion was supplied, not independently reconstructed.
 
 For a downloaded script, retain the ``input/`` and ``output/`` directories beside
-it. The inputs are
-``examples/13_mps/input/herten_s1_section.npz`` and the data attribution
-``examples/13_mps/input/HERTEN-CC-BY-3.0.txt``.
+it. The gallery ZIP includes these assets. Individual inputs are available as
+:download:`Herten NPZ <input/herten_s1_section.npz>` and
+:download:`data attribution <input/HERTEN-CC-BY-3.0.txt>`.
 Local cell extents are plotted in metres, without georeferenced coordinates or
 an inferred geological name-to-code legend.
 """
@@ -58,6 +59,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -72,6 +74,7 @@ EXAMPLE_DIR = (
 )
 INPUT_HASH = "c88baaeff13f58539889477180fcf685107dcf78d9e6561308d04f196d1fcc74"
 SEED = 13
+THRESHOLD = 0.05
 CONTRACT = "ds-seedsequence-mt19937-v1"
 
 
@@ -123,7 +126,7 @@ def validate_field(field, shape, categories):
 ###############################################################################
 # Each case creates a fresh generator and explicitly resets the same master
 # seed. The smoke profile in tests overrides controls; the full comparison uses
-# these reference defaults, including one cleanup pass.
+# these reference defaults, including the inherited cleanup defaults.
 def simulate_case(
     ti_data, rotated, shape=None, threads=2, n_neighbors=50, scan_fraction=0.3
 ):
@@ -136,9 +139,10 @@ def simulate_case(
     model = gs.mps.MPSModel(
         gs.mps.TrainingImage(variable),
         scan_fraction=scan_fraction,
-        threshold=0.05,
+        threshold=THRESHOLD,
         scan_path="random",
         post_processing=gs.mps.PostProcessing(1),
+        boundary="partial",
         **geometry,
     )
     ds = gs.mps.DirectSampling(model)
@@ -188,33 +192,35 @@ def plot_result(ti_data, stationary, rotated, spacing):
     return fig
 
 
-def source_identity(package_dir):
-    """Record the GSTools commit and the checksum of the ``mps`` sources."""
-    package_dir = Path(package_dir).resolve()
-    digest = hashlib.sha256()
-    files = sorted(package_dir.glob("*.py"))
-    for path in files:
-        digest.update(path.name.encode() + b"\0" + path.read_bytes())
-    result = {
-        "origin": str(package_dir),
-        "mps_sources_sha256": digest.hexdigest(),
-        "mps_source_files": [path.name for path in files],
-    }
-    for parent in package_dir.parents:
-        if (parent / ".git").exists():
-            for key, args in (
-                ("head", ["rev-parse", "HEAD"]),
-                ("status", ["status", "--porcelain"]),
-            ):
-                result[key] = subprocess.check_output(
-                    ["git", "-C", str(parent), *args], text=True, timeout=30
-                ).strip()
-            break
+def source_identity(module):
+    """Record the imported file and checkout state when available."""
+    path = Path(module.__file__).resolve()
+    result = {"origin": str(path), "version": module.__version__}
+    git = shutil.which("git")
+    if git is None:
+        return result
+    head = subprocess.run(
+        [git, "-C", str(path.parent), "rev-parse", "--verify", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if head.returncode == 0:
+        result["head"] = head.stdout.strip()
+        result["status"] = subprocess.check_output(
+            [git, "-C", str(path.parent), "status", "--porcelain"],
+            text=True,
+            timeout=30,
+        ).strip()
     return result
 
 
 def regenerate(output, threads=2):
     """Run the full reference comparison into a new, explicit output directory."""
+    import importlib
+
+    import gstools_core
+
     if threads < 1:
         raise ValueError("Requested threads must be positive")
     output = Path(output)
@@ -234,19 +240,43 @@ def regenerate(output, threads=2):
         "controls": {
             "n_neighbors": 50,
             "scan_fraction": 0.3,
-            "threshold": 0.05,
+            "threshold": THRESHOLD,
             "scan_path": "random",
             "path": "random",
             "post_processing": 1,
             "cleanup_controls": "inherited defaults",
+            "boundary": "partial",
             "scale": None,
             "rotation_degrees": [0.0, -12.0],
         },
         "python": platform.python_version(),
         "numpy": np.__version__,
         "platform": platform.platform(),
-        "gstools_mps": source_identity(Path(gs.mps.__file__).parent),
+        "frontend": source_identity(gs),
+        "source_checkouts": {},
+        "core": source_identity(gstools_core),
         "elapsed_seconds": {},
+    }
+    source_paths = {"frontend": EXAMPLE_DIR.parents[1]}
+    core_source = os.environ.get("GSTOOLS_MPS_HERTEN_CORE_SOURCE")
+    if core_source:
+        source_paths["core"] = Path(core_source).resolve()
+    for name, repo in source_paths.items():
+        if (repo / ".git").exists():
+            manifest["source_checkouts"][name] = {
+                key: subprocess.check_output(
+                    ["git", "-C", str(repo), *args], text=True, timeout=30
+                ).strip()
+                for key, args in (
+                    ("head", ["rev-parse", "HEAD"]),
+                    ("status", ["status", "--porcelain"]),
+                )
+            }
+    native = importlib.import_module(gstools_core.mps_simulate.__module__)
+    manifest["native"] = {
+        "origin": native.__file__,
+        "sha256": file_hash(native.__file__),
+        "interface_revision": gstools_core.mps_api_version(),
     }
     manifest_path = output / "herten_nonstationary.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")

@@ -10,12 +10,6 @@ import gstools as gs
 from gstools.mps.direct_sampling import DirectSampling
 from gstools.mps.model import MPSModel
 from gstools.mps.post_processing import PostProcessing
-from gstools.mps.simulate import (
-    _DirectSamplingEngine,
-    _order_positions,
-    _Pass,
-    _Run,
-)
 from gstools.mps.training_image import (
     TrainingImage,
     Variable,
@@ -239,29 +233,6 @@ class TestSimulationPath(unittest.TestCase):
         np.testing.assert_array_equal(captured["path"], expected)
 
 
-class TestScanConfigPerVariableDicts(unittest.TestCase):
-    def test_distance_power_cond_weight_are_per_variable_dicts(self):
-        ti = TrainingImage(
-            [
-                Variable(
-                    "a", np.zeros((6, 6)), distance_power=0.5, cond_weight=2.0
-                ),
-                Variable(
-                    "b", np.zeros((6, 6)), distance_power=1.5, cond_weight=3.0
-                ),
-            ]
-        )
-        rng = np.random.RandomState(0)
-        engine = _DirectSamplingEngine(
-            MPSModel(ti, scan_fraction=1.0),
-            (4, 4),
-            _Run(rng_path=rng, rng_nodes=rng),
-        )
-        cfg = engine.domains[0]
-        self.assertEqual(cfg.distance_power, {"a": 0.5, "b": 1.5})
-        self.assertEqual(cfg.cond_weight, {"a": 2.0, "b": 3.0})
-
-
 class TestPostProcessingVariablesEngine(unittest.TestCase):
     @staticmethod
     def _run(ti, seed, sim_size=10, overrides=None, **model_kwargs):
@@ -469,24 +440,20 @@ class TestPostProcessingPass(unittest.TestCase):
         self.assertTrue(np.isin(field_pf_half, np.unique(self.ti_data)).all())
 
     def test_factor_below_one_scales_n_k_and_scan_fraction_up(self):
-        observed = []
-        orig = _DirectSamplingEngine._simulate_node
+        from gstools.mps import simulate
 
-        def spy(engine, pss, i, x_i, u_st, u_fb):
-            observed.append((dict(pss.n_k), pss.scan_fraction))
-            return orig(engine, pss, i, x_i, u_st, u_fb)
-
-        _DirectSamplingEngine._simulate_node = spy
-        try:
+        with mock.patch.object(
+            simulate,
+            "_mps_cleanup_pass_gsc",
+            wraps=simulate._mps_cleanup_pass_gsc,
+        ) as cleanup:
             self._run(post=PostProcessing(1, factor=0.5))
-        finally:
-            _DirectSamplingEngine._simulate_node = orig
-
-        # main-pass n_neighbors is 8 (set on the TI inside _run); a p_f=0.5
-        # post-pass must double it: max(1, round(8 / 0.5)) == 16. scan_fraction
-        # (0.25 in _run) must likewise double to 0.5.
-        post_pass_n_k = {n_k["field"] for n_k, f in observed if f == 0.5}
-        self.assertEqual(post_pass_n_k, {16})
+        cleanup.assert_called_once()
+        kwargs = cleanup.call_args.kwargs
+        np.testing.assert_array_equal(
+            [c["n_neighbors"] for c in kwargs["variables"]["configs"]], [16]
+        )
+        self.assertEqual(kwargs["search"]["scan_fraction"], 0.5)
 
     def test_conditioning_preserved_exactly(self):
         cond = (([2.0, 10.0, 21.0], [3.0, 15.0, 8.0]), [1.0, 0.0, 1.0])
@@ -511,159 +478,40 @@ class TestPostProcessingPass(unittest.TestCase):
                     ref, self._run(post=post, num_threads=n_threads)
                 )
 
-    def test_fully_informed_neighbourhood(self):
-        """Me13 §4: a post-pass node sees cells it *precedes* in the order.
-
-        The post-pass starts with every cell unvisited (all ``-1`` vmap). Gating post-pass reads by
-        visit position instead (as the main path does) would leave the
-        first-visited node with an empty neighbourhood, degrading the pass
-        from a refinement of the realization into an independent redraw.
-        """
-        ti = gs.mps.TrainingImage(
-            self.ti_data, categorical=True, n_neighbors=8
-        )
-        eng = _DirectSamplingEngine(
-            MPSModel(ti, scan_fraction=0.25, threshold=0.2),
-            (12, 12),
-            _Run(
-                rng_path=np.random.RandomState(0),
-                rng_nodes=np.random.RandomState(1),
-                num_threads=1,
-            ),
-        )
-        eng.run()
-        # Reproduce the post-pass vmap/pass, then probe the first-visited node.
-        pss = _Pass(
-            order=eng.path,
-            vmap={v: np.full(144, -1, dtype=np.intp) for v in eng.variables},
-            pos_map=None,
-            n_k=eng.n_k,
-            max_radius_per_var=eng.max_radius_per_var,
-            max_radius=eng.max_radius,
-            scan_fraction=eng.scan_fraction,
-            neighbor_cache={},
-            domains=eng.domains,
-        )
-        x_0 = eng.path[0]
-        events = eng._gather_neighborhood(
-            pss, x_0, tuple(int(c) for c in x_0), 0
-        )
-        for v in eng.variables:
-            self.assertGreater(
-                len(events[v]),
-                0,
-                "post-pass node 0 must have a fully informed neighbourhood",
-            )
-
     def test_engine_base_config_never_mutated(self):
-        """Per-pass search parameters live in ``_Pass``, not on the engine.
+        from gstools.mps import simulate
 
-        Post-passes must not install their factor-reduced ``n_k``/``domains``/
-        ``vmap`` onto the engine, or the mechanism is not thread-safe.
-        Every pass must see the engine's *base* configuration untouched.
-        """
-        observed = []
-        orig = _DirectSamplingEngine._simulate_node
-
-        def spy(engine, pss, i, x_i, u_st, u_fb):
-            observed.append(
-                (
-                    tuple(sorted(engine.n_k.items())),
-                    engine.scan_fraction,
-                    tuple(sorted(pss.n_k.items())),
-                    pss.scan_fraction,
-                )
-            )
-            return orig(engine, pss, i, x_i, u_st, u_fb)
-
-        _DirectSamplingEngine._simulate_node = spy
-        try:
+        main_spy = mock.patch.object(
+            simulate, "_mps_simulate_gsc", wraps=simulate._mps_simulate_gsc
+        )
+        cleanup_spy = mock.patch.object(
+            simulate,
+            "_mps_cleanup_pass_gsc",
+            wraps=simulate._mps_cleanup_pass_gsc,
+        )
+        with main_spy as main, cleanup_spy as cleanup:
             self._run(post=PostProcessing(2, factor=2.0))
-        finally:
-            _DirectSamplingEngine._simulate_node = orig
-
-        engine_cfg = {(o[0], o[1]) for o in observed}
+        main.assert_called_once()
+        np.testing.assert_array_equal(
+            [
+                c["n_neighbors"]
+                for c in main.call_args.kwargs["variables"]["configs"]
+            ],
+            [8],
+        )
         self.assertEqual(
-            len(engine_cfg),
-            1,
-            f"engine base config mutated during the run: {engine_cfg}",
+            main.call_args.kwargs["search"]["scan_fraction"], 0.25
         )
-        # Base config: n_neighbors=8, scan_fraction=0.25 (see _run).
-        self.assertEqual(engine_cfg.pop(), ((("field", 8),), 0.25))
-        # The factor-reduced values must still reach the kernel via _Pass:
-        # 8 / 2.0 = 4 neighbours, 0.25 / 2.0 = 0.125 scan fraction.
-        pass_cfg = {(o[2], o[3]) for o in observed}
-        self.assertEqual(
-            pass_cfg, {((("field", 8),), 0.25), ((("field", 4),), 0.125)}
-        )
-
-    def test_per_pass_neighbour_cache_is_isolated(self):
-        """Each pass owns its cache box, so a stale one cannot leak forward.
-
-        The cache is keyed on a pass's visit order; reusing one engine-level
-        slot meant correctness depended on remembering to null it per pass.
-        """
-        boxes = []
-        orig = _DirectSamplingEngine._simulate_node
-
-        def spy(engine, pss, i, x_i, u_st, u_fb):
-            boxes.append(id(pss.neighbor_cache))
-            return orig(engine, pss, i, x_i, u_st, u_fb)
-
-        _DirectSamplingEngine._simulate_node = spy
-        try:
-            self._run(post=PostProcessing(2), num_threads=4)
-        finally:
-            _DirectSamplingEngine._simulate_node = orig
-
-        # main pass + 2 post-passes, each with its own box
-        self.assertEqual(len(set(boxes)), 3)
-
-    def test_post_pass_erases_only_own_non_conditioned_cell(self):
-        """``_reopen_and_simulate`` touches this node only, skipping conditioning.
-
-        Reading later-positioned neighbours' *old* values is what makes a pass
-        a refinement, so nothing but the visited node may be erased.
-        """
-        ti = gs.mps.TrainingImage(
-            self.ti_data, categorical=True, n_neighbors=8
-        )
-        eng = _DirectSamplingEngine(
-            MPSModel(ti, scan_fraction=0.25, threshold=0.2),
-            (8, 8),
-            _Run(
-                rng_path=np.random.RandomState(0),
-                rng_nodes=np.random.RandomState(1),
-                conditions={(1, 1): {"field": 1.0}, (5, 6): {"field": 0.0}},
-                num_threads=1,
-            ),
-        )
-        eng.run()
-        before = eng.sg["field"].copy()
-        pss = _Pass(
-            order=eng.path,
-            vmap={v: np.full(64, -1, dtype=np.intp) for v in eng.variables},
-            pos_map=_order_positions(eng.path, (8, 8)),
-            n_k=eng.n_k,
-            max_radius_per_var=eng.max_radius_per_var,
-            max_radius=eng.max_radius,
-            scan_fraction=eng.scan_fraction,
-            neighbor_cache={},
-            domains=eng.domains,
-        )
-        # Erase-and-simulate one node, then check the blast radius.
-        x_0 = eng.path[0]
-        eng._reopen_and_simulate(pss, 0, x_0, 0.5, np.array([0.5, 0.5]))
-        changed = np.argwhere(before != eng.sg["field"])
-        self.assertLessEqual(len(changed), 1, f"touched {changed.tolist()}")
-        if len(changed):
-            np.testing.assert_array_equal(changed[0], x_0)
-        # Conditioned cells keep their values and stay out of every visit order.
-        self.assertEqual(eng.sg["field"][1, 1], 1.0)
-        self.assertEqual(eng.sg["field"][5, 6], 0.0)
-        for v in eng.variables:
-            cells = np.flatnonzero(eng.is_cond[v].reshape(-1))
-            self.assertTrue(np.all(eng.vmap[v][cells] == -1))
+        self.assertEqual(cleanup.call_count, 2)
+        for call in cleanup.call_args_list:
+            np.testing.assert_array_equal(
+                [
+                    c["n_neighbors"]
+                    for c in call.kwargs["variables"]["configs"]
+                ],
+                [4],
+            )
+            self.assertEqual(call.kwargs["search"]["scan_fraction"], 0.125)
 
     def test_multivariate_joint_subset(self):
         a = self.ti_data
@@ -807,12 +655,11 @@ class TestPostProcessingSetup(unittest.TestCase):
                 post_processing=PostProcessing(1, path=nodes),
             )
         )
-        with mock.patch.object(
-            _DirectSamplingEngine, "_simulate_node"
-        ) as sim_node:
+        with mock.patch("gstools.mps.simulate._mps_simulate_gsc") as native:
             with self.assertRaisesRegex(ValueError, "missing"):
                 ds(self.pos, seed=1)
-        sim_node.assert_not_called()
+        native.assert_not_called()
+        self.assertEqual(ds.rng._master_rng._ss.n_children_spawned, 0)
 
     def test_engine_uses_the_models_resolved_post_ti(self):
         # The model resolves overrides once; the engine must not redo it.
@@ -850,6 +697,31 @@ class TestPostProcessingSetup(unittest.TestCase):
         ref = DirectSampling(model)(pos, seed=3, num_threads=1)
         out = DirectSampling(model)(pos, seed=3, num_threads=4)
         np.testing.assert_array_equal(ref, out)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestSimulateEntryPoint(unittest.TestCase):
+    def test_explicit_path_checks_bounds_before_narrowing(self):
+        for dtype in [np.int64, np.uint64, np.float64]:
+            with self.subTest(dtype=dtype):
+                from gstools.mps.simulate import _build_path
+
+                unknown = np.ones(2, dtype=bool)
+                rng = np.random.RandomState(9)
+                with self.assertRaisesRegex(ValueError, "out-of-bounds"):
+                    _build_path(
+                        unknown,
+                        np.array([[2**32], [1]], dtype=dtype),
+                        rng,
+                        (2,),
+                    )
+                np.testing.assert_array_equal(
+                    _build_path(unknown, np.array([[1.0], [0.0]]), rng, (2,)),
+                    np.array([[1], [0]], dtype=np.intp),
+                )
 
 
 if __name__ == "__main__":

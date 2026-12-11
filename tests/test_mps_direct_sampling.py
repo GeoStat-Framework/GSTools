@@ -2,7 +2,6 @@
 
 import unittest
 import warnings
-from unittest import mock
 
 import numpy as np
 from mps_fixtures import as_dict, ignoring
@@ -10,7 +9,6 @@ from mps_fixtures import as_dict, ignoring
 import gstools as gs
 from gstools import config as gs_config
 from gstools.mps.direct_sampling import DirectSampling
-from gstools.mps.distance import variable_distance
 from gstools.mps.model import MPSModel
 from gstools.mps.post_processing import PostProcessing
 from gstools.mps.training_image import (
@@ -377,34 +375,6 @@ class TestMultivariateDirectSampling(unittest.TestCase):
         self.assertFalse(np.any(np.isnan(field["a"])))
         self.assertFalse(np.any(np.isnan(field["b"])))
 
-    def test_ds_mode_threshold_stops_scan_early(self):
-        rng = np.random.default_rng(12)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 3, (20, 20))),
-                Variable("b", rng.integers(0, 2, (20, 20))),
-            ]
-        )
-        pos = [np.arange(8, dtype=float)] * 2
-        scanned = {}
-        for name, threshold in (("ds", 0.3), ("dsbc", None)):
-            ds = DirectSampling(
-                MPSModel(ti, scan_fraction=0.5, threshold=threshold)
-            )
-            # Small scan blocks make the early exit visible in the row count.
-            with mock.patch("gstools.mps.scan._SCAN_BLOCK", 8), mock.patch(
-                "gstools.mps.scan.variable_distance",
-                wraps=variable_distance,
-            ) as spy:
-                field = ds(pos, seed=4)
-                field = as_dict(ds, field)
-            scanned[name] = sum(c.args[2].shape[0] for c in spy.call_args_list)
-            self.assertFalse(np.any(np.isnan(field["a"])))
-            self.assertTrue(np.all(np.isin(field["a"], [0, 1, 2])))
-            self.assertTrue(np.all(np.isin(field["b"], [0, 1])))
-        self.assertGreater(scanned["dsbc"], 0)
-        self.assertLess(scanned["ds"], scanned["dsbc"])
-
     def test_continuous_variation_variable(self):
         # A continuous variable with variation distance exercises the
         # mean-shift adjust_value_var path end to end.
@@ -622,141 +592,11 @@ class TestMultivariateDirectSampling(unittest.TestCase):
                 cond_val={"a": np.array([1, 0]), "b": np.array([1, 0])},
             )
         # per-variable arrays of different lengths
-        with self.assertRaisesRegex(ValueError, "same"):
+        with self.assertRaisesRegex(ValueError, "length mismatch"):
             ds.set_condition(
                 cond_pos=[[3.0, 4.0], [3.0, 4.0]],
                 cond_val={"a": np.array([1, 0]), "b": np.array([1])},
             )
-
-    def test_parallel_valid_values(self):
-        rng = np.random.default_rng(4)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 3, (20, 20))),
-                Variable("b", rng.integers(0, 2, (20, 20))),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.2))
-        field = ds([np.arange(8, dtype=float)] * 2, seed=0, num_threads=2)
-        field = as_dict(ds, field)
-        self.assertTrue(np.all(np.isin(field["a"], [0, 1, 2])))
-        self.assertTrue(np.all(np.isin(field["b"], [0, 1])))
-
-    def test_parallel_matches_serial(self):
-        # The node-vertex DAG commits every per-variable neighbour before a node
-        # runs, so num_threads > 1 is bit-identical to serial.
-        rng = np.random.default_rng(5)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 3, (20, 20))),
-                Variable("b", rng.integers(0, 2, (20, 20))),
-            ]
-        )
-        pos = [np.arange(8, dtype=float)] * 2
-        ds_s = DirectSampling(MPSModel(ti, scan_fraction=0.2))
-        ds_p = DirectSampling(MPSModel(ti, scan_fraction=0.2))
-        f_s = ds_s(pos, seed=7, num_threads=1)
-        f_p = ds_p(pos, seed=7, num_threads=2)
-        np.testing.assert_array_equal(f_s[0], f_p[0])
-        np.testing.assert_array_equal(f_s[1], f_p[1])
-
-    def test_parallel_matches_serial_partial_conditioning(self):
-        # Highest-risk DAG path: partial (NaN) conditioning + threads must stay
-        # bit-identical to serial.
-        rng = np.random.default_rng(17)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 3, (20, 20))),
-                Variable("b", rng.integers(0, 2, (20, 20))),
-            ]
-        )
-        pos = [np.arange(8, dtype=float)] * 2
-        cond_pos = [np.array([1.0, 4.0, 6.0]), np.array([2.0, 5.0, 7.0])]
-        cond_val = {
-            "a": np.array([1.0, np.nan, 2.0]),  # b unconstrained at point 0
-            "b": np.array([np.nan, 1.0, 0.0]),  # a unconstrained at point 1
-        }
-        ds_s = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        ds_p = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")  # partial NaN drops nothing
-            ds_s.set_condition(cond_pos, cond_val)
-            ds_p.set_condition(cond_pos, cond_val)
-        f_s = ds_s(pos, seed=7, num_threads=1)
-        f_p = ds_p(pos, seed=7, num_threads=4)
-        np.testing.assert_array_equal(f_s[0], f_p[0])
-        np.testing.assert_array_equal(f_s[1], f_p[1])
-
-    def test_parallel_matches_serial_mismatched_max_radius(self):
-        # The DAG neighbour cache is built with the shared/global radius (a
-        # superset of any variable's own, possibly smaller, radius) and must
-        # be re-filtered per variable before use in _gather_neighborhood --
-        # otherwise num_threads > 1 silently diverges from serial whenever
-        # variables declare different max_radius values (including an
-        # unbounded None mixed with a finite sibling).
-        rng = np.random.default_rng(23)
-        ti = TrainingImage(
-            [
-                Variable(
-                    "a",
-                    rng.integers(0, 3, (20, 20)),
-                    max_radius=None,
-                    n_neighbors=12,
-                ),
-                Variable(
-                    "b",
-                    rng.integers(0, 2, (20, 20)),
-                    max_radius=3.0,
-                    n_neighbors=12,
-                ),
-            ]
-        )
-        pos = [np.arange(8, dtype=float)] * 2
-        ds_s = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        ds_p = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        f_s = ds_s(pos, seed=7, num_threads=1)
-        f_p = ds_p(pos, seed=7, num_threads=4)
-        np.testing.assert_array_equal(f_s[0], f_p[0])
-        np.testing.assert_array_equal(f_s[1], f_p[1])
-
-    def test_parallel_matches_serial_mismatched_n_neighbors(self):
-        # The DAG neighbour cache is stored flat, one fixed-stride buffer per
-        # variable, with the stride being that variable's own n_neighbors. A
-        # stride shared across variables (or taken from the wrong one) would
-        # read a neighbour slice offset into the previous node's entry, so
-        # pin the case where the two strides genuinely differ.
-        rng = np.random.default_rng(29)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 3, (20, 20)), n_neighbors=20),
-                Variable("b", rng.integers(0, 2, (20, 20)), n_neighbors=5),
-            ]
-        )
-        pos = [np.arange(8, dtype=float)] * 2
-        ds_s = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        ds_p = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        f_s = ds_s(pos, seed=7, num_threads=1)
-        f_p = ds_p(pos, seed=7, num_threads=4)
-        np.testing.assert_array_equal(f_s[0], f_p[0])
-        np.testing.assert_array_equal(f_s[1], f_p[1])
-
-    def test_parallel_conditioning_preserved(self):
-        rng = np.random.default_rng(6)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 2, (20, 20))),
-                Variable("b", rng.integers(0, 2, (20, 20))),
-            ]
-        )
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        ds.set_condition(
-            cond_pos=[[3.0], [3.0]],
-            cond_val={"a": np.array([1]), "b": np.array([0])},
-        )
-        field = ds([np.arange(8, dtype=float)] * 2, seed=9, num_threads=2)
-        field = as_dict(ds, field)
-        self.assertEqual(field["a"][3, 3], 1)
-        self.assertEqual(field["b"][3, 3], 0)
 
     def test_set_condition_validation_errors(self):
         ti = TrainingImage(
@@ -1705,7 +1545,7 @@ class TestPenaltyMatrixSetCondition(unittest.TestCase):
         )
         ds = DirectSampling(MPSModel(ti))
         ds.set_condition([[0.0]], [2.0])
-        np.testing.assert_array_equal(ds._cond_val["field"], [2.0])
+        np.testing.assert_array_equal(ds._cond_val, [2.0])
         np.testing.assert_array_equal(ds._cond_pos, [[0.0]])
 
     def test_multivariate_out_of_range_raises(self):
@@ -2097,9 +1937,12 @@ class TestExactCountsAndIntegers(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.ds([np.arange(4.0)] * 2, num_threads=2.5)
 
-    def test_zero_num_threads_rejected(self):
-        with self.assertRaises(ValueError):
-            self.ds([np.arange(4.0)] * 2, num_threads=0)
+    def test_zero_num_threads_requests_serial(self):
+        axes = [np.arange(24.0)] * 2
+        np.testing.assert_array_equal(
+            self.ds(axes, seed=7, num_threads=0, store=False),
+            self.ds(axes, seed=7, num_threads=1, store=False),
+        )
 
     def test_lossy_integer_cond_val_rejected_atomically(self):
         val = np.array([2**60 + 3], dtype=np.int64)
@@ -2241,7 +2084,7 @@ class TestOneVariableModelSimulation(unittest.TestCase):
                 ],
             )
             grid = ds._conditions_to_grid((np.arange(4.0), np.arange(4.0)))
-            self.assertEqual(len(grid), 1)
+            self.assertEqual(len(grid[0][0]), 1)
             ds = self._ds(data)
             with self.assertRaises(ValueError):
                 ds.set_condition(pos, [1.0, np.inf])
@@ -2263,13 +2106,12 @@ class TestOneVariableModelSimulation(unittest.TestCase):
         ds = self._ds(self.d)
         ds.set_condition([[1.0], [1.0]], [1.0])
         pos = ds._cond_pos.copy()
-        vals = {k: v.copy() for k, v in ds._cond_val.items()}
+        vals = ds._cond_val.copy()
         with self.assertRaises(ValueError):
             ds.set_condition([[1.0, 2.0], [1.0, 2.0]], [1.0, np.inf])
         np.testing.assert_array_equal(ds._cond_pos, pos)
         self.assertEqual(list(ds._cond_val), list(vals))
-        for name, v in vals.items():
-            np.testing.assert_array_equal(ds._cond_val[name], v)
+        np.testing.assert_array_equal(ds._cond_val, vals)
 
     def test_output_values_are_ti_values(self):
         n = 16

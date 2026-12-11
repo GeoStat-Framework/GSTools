@@ -99,6 +99,7 @@ To get the latest development version you can install it directly from GitHub:
 
 The number of parallel threads can be set with the global variable
 `config.NUM_THREADS`. If not set, all available cores are used.
+For seeded reproducibility of MPS Direct Sampling, see :ref:`mps-contracts`.
 
 
 Citation
@@ -442,12 +443,12 @@ Requirements
 - `emcee >= 3.0.0 <https://github.com/dfm/emcee>`_
 - `pyevtk >= 1.1.1 <https://github.com/pyscience-projects/pyevtk>`_
 - `meshio >= 5.1.0 <https://github.com/nschloe/meshio>`_
+- `GSTools-Core >= 1.4.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
 
 
 Optional
 --------
 
-- `GSTools-Core >= 0.2.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
 - `matplotlib <https://matplotlib.org>`_
 - `pyvista <https://docs.pyvista.org>`_
 

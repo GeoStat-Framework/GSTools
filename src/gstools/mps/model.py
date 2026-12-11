@@ -7,12 +7,40 @@ import numpy as np
 
 from gstools.mps._validation import read_only_copy
 from gstools.mps.post_processing import PostProcessing
-from gstools.mps.training_image import TrainingImage, _check_category_codes
+from gstools.mps.training_image import (
+    TrainingImage,
+    _check_category_codes,
+    _post_pass_n_neighbors,
+)
 from gstools.mps.zone import Zone
+from gstools.tools.geometric import no_of_angles
 
-__all__ = ["MPSModel"]
+__all__ = ["MPSModel", "PostProcessing"]
 
+_VALID_BOUNDARY = ("strict", "partial")
 _VALID_SCAN_PATH = ("sequential", "random")
+
+
+def _validate_active_mask(value):
+    """Require an explicit boolean array; shape is checked against each grid."""
+    if value is None:
+        return None
+    arr = np.asarray(value)
+    if arr.dtype != bool:
+        raise TypeError(
+            "MPSModel: active_mask must be a boolean array or None"
+        )
+    return arr.copy()
+
+
+def _validate_boundary(value):
+    """Validate boundary; return normalized value or raise ValueError."""
+    if value not in _VALID_BOUNDARY:
+        raise ValueError(
+            f"MPSModel: boundary must be one of {_VALID_BOUNDARY!r}, "
+            f"got {value!r}"
+        )
+    return value
 
 
 def _validate_scan_path(value):
@@ -35,18 +63,21 @@ def _validate_scan_fraction(value):
 
 
 def _validate_threshold(value):
-    """Validate threshold: None (DSBC) or a float > 0 (DS). Warn if > 1."""
+    """Validate a finite threshold, where None selects best-candidate mode."""
     if value is None:
         return None
     v = float(value)
-    if not v > 0.0:  # also rejects NaN
+    if not np.isfinite(v):
+        raise ValueError(f"MPSModel: threshold must be finite, got {value!r}")
+    if v <= 0:
         raise ValueError(
             f"MPSModel: threshold must be > 0 or None, got {value!r}"
         )
     if v > 1.0:
         warnings.warn(
-            "MPSModel: threshold > 1.0 accepts every candidate whose distance "
-            "is at most 1, so the first candidate scanned is normally accepted.",
+            "MPSModel: threshold > 1.0 accepts the first selectable "
+            "candidate for distances bounded by one. Lp distances can "
+            "exceed one with conditioning outside the training-image range.",
             UserWarning,
             stacklevel=3,
         )
@@ -72,31 +103,47 @@ def _validate_post_processing(value):
     return value
 
 
-def _validate_rotation(rotation, ndim):
-    """Grid-free rotation validation; returns a private read-only copy (callables unchanged)."""
-    if rotation is None:
+def _validate_rotation(spec, dim):
+    """Validate a grid-independent rotation spec.
+
+    Grid-dependent shape resolution happens at call time in
+    :func:`gstools.mps.nonstationary.resolve_spec`; here we only reject what is
+    knowable without the grid: rotation on a 1-D training image (no angles),
+    and non-finite scalar/array values. Callables are stored unvalidated and
+    checked when resolved.
+    """
+    if spec is None:
         return None
-    if ndim == 1:
+    if no_of_angles(dim) == 0:
         raise ValueError(
-            "MPSModel: rotation must be None on 1-D grids (no rotation "
-            "planes exist in 1-D); scale remains meaningful."
+            f"MPSModel: rotation is undefined for a {dim}-D training image "
+            "(1-D has no rotation angles)."
         )
-    if callable(rotation):
-        return rotation
-    arr = np.asarray(rotation, dtype=np.float64)
+    if callable(spec):
+        return spec
+    arr = np.asarray(spec, dtype=np.float64)
     if not np.all(np.isfinite(arr)):
-        raise ValueError("MPSModel: rotation angles must be finite.")
+        raise ValueError("MPSModel: all rotation values must be finite.")
     return read_only_copy(arr)
 
 
-def _validate_scale(scale):
-    """Grid-free scale validation (positivity where checkable)."""
-    if scale is None or callable(scale):
-        return scale
-    arr = np.asarray(scale, dtype=np.float64)
-    if not np.all((arr > 0) & np.isfinite(arr)):
+def _validate_scale(spec, dim):
+    """Validate a grid-independent scale spec (finite and strictly positive).
+
+    Supported in every dimension (uniform scale dilates all axes). Callables
+    are stored unvalidated and checked when resolved.
+    """
+    if spec is None:
+        return None
+    if callable(spec):
+        return spec
+    arr = np.asarray(spec, dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("MPSModel: all scale values must be finite.")
+    if not np.all(arr > 0):
         raise ValueError(
-            "MPSModel: scale must be finite and positive everywhere."
+            "MPSModel: all scale values must be > 0 "
+            f"(minimum found: {float(np.min(arr))!r})."
         )
     return read_only_copy(arr)
 
@@ -156,26 +203,6 @@ class _Resolved(NamedTuple):
     post_n_k: object  # {variable: neighbours per post-pass}, or None
 
 
-def _post_pass_n_neighbors(post_ti, p_f):
-    """Post-pass ``n_neighbors`` per variable: ``round(n / p_f)``, floored at 1.
-
-    Raises ``ValueError`` when a ``distance="variation"`` variable would get
-    fewer than 2 neighbours (a one-point event has no local mean).
-    """
-    n_k = {}
-    for v in post_ti.variables:
-        n = max(1, int(round(v.n_neighbors / p_f)))
-        if v.variation_p_norm is not None and n < 2:
-            raise ValueError(
-                f"MPSModel: post_processing: variable {v.name!r} has "
-                f"distance='variation' with n_neighbors={v.n_neighbors}; "
-                f"factor={p_f:g} gives {n} post-pass neighbour(s), but "
-                "variation needs >= 2."
-            )
-        n_k[v.name] = n
-    return n_k
-
-
 def _resolve_post(ti, zones, post):
     """Apply the overrides of ``post`` to ``ti``; return ``(post_ti, post_n_k)``."""
     if post is None:
@@ -193,6 +220,10 @@ def _resolve_post(ti, zones, post):
             post_vars.append(var)
             continue
         label = f"post_processing overrides[{var.name!r}]"
+        if var.categorical and fields.get("distance", "l1") != "l1":
+            raise ValueError(
+                f"MPSModel: {label}: distance applies to continuous variables."
+            )
         try:
             new = var.replace(**fields)
         except ValueError as err:
@@ -245,7 +276,7 @@ class MPSModel:
         window). Must be in (0, 1]. Default: 1.0. Post-processing passes
         scan ``scan_fraction / factor`` (see :class:`PostProcessing`).
     threshold : :class:`float` or None, optional
-        Distance threshold for early acceptance (Mariethoz2010 ¶23).
+        Distance threshold for early acceptance [Mariethoz2010]_.
         ``None`` → DSBC mode (no threshold; take the best candidate found
         in the scan). Otherwise must be > 0; a value above 1 warns, since
         distances are normally at most 1 and the first candidate scanned is
@@ -256,8 +287,9 @@ class MPSModel:
         the pattern orientation is ``θ(x)``; the engine applies the inverse
         rotation to lags. Accepted forms: scalar angle, ``(n_comp,)`` vector
         of angles, materialized array, or callable ``f(x, [y, z, …])``.
-        A single value per node is the first angle (x-y plane) with the
-        others zero, as in :func:`gstools.tools.set_angles`.
+        A single value (scalar, per-node map or callable returning one
+        value per node) sets the first angle and leaves the others zero, as
+        everywhere in GSTools; give all components to set the others.
         Must be ``None`` on 1-D TI. Default: ``None`` (stationary identity).
 
         **Convention:** angles and scales act on *index* lags (not coordinate
@@ -282,20 +314,24 @@ class MPSModel:
         in post-processing passes, from its overrides), so setting them on a
         zone TI has no effect.
     post_processing : :any:`PostProcessing` or None, optional
-        Post-processing passes (Meerschman2013 §4) run after the main pass;
+        Post-processing passes [Meerschman2013]_ run after the main pass;
         see :class:`PostProcessing` for the passes, effort factor, visit
-        order, per-variable overrides and node mask. Meerschman2013 §7
+        order, per-variable overrides and node mask. [Meerschman2013]_
         advises at least one pass for categorical simulations. ``None``
         (default) disables post-processing. The overrides are checked
         against the TI when the model is built or changed.
     scan_path : :class:`str`, optional
         TI window scan order per node. ``"sequential"``: contiguous walk from
-        a random start (Mariethoz2010 ¶19). ``"random"``: the same number of
-        distinct cells in random order (Juda2022 §2; DeeSse, Straubhaar2020
-        §2.1), which removes the contiguous run's spatial bias when
+        a random start [Mariethoz2010]_. ``"random"``: the same number of
+        distinct cells in random order ([Juda2022]_, [Straubhaar2020]_), which removes the contiguous run's spatial bias when
         ``scan_fraction < 1``. In DSBC mode ties between equally good
         candidates go to the first one in scan order, which is uniformly
         random among them only for ``"random"``. Default: ``"sequential"``.
+
+    boundary : str, optional
+        Strict or partial training-image window handling.
+    active_mask : array of bool, optional
+        Active simulation cells. Its shape is checked against the grid.
 
     Raises
     ------
@@ -343,13 +379,17 @@ class MPSModel:
         zones=None,
         post_processing=None,
         scan_path="sequential",
+        boundary="strict",
+        active_mask=None,
     ):
         ti = _validate_ti(ti)
         self._scan_fraction = _validate_scan_fraction(scan_fraction)
         self._threshold = _validate_threshold(threshold)
         self._rotation = _validate_rotation(rotation, ti.ndim)
-        self._scale = _validate_scale(scale)
+        self._scale = _validate_scale(scale, ti.ndim)
         self._scan_path = _validate_scan_path(scan_path)
+        self.boundary = boundary
+        self.active_mask = active_mask
         self._update(
             ti=ti,
             zones=zones,
@@ -413,6 +453,7 @@ class MPSModel:
     def ti(self, value):
         value = _validate_ti(value)
         _validate_rotation(self._rotation, value.ndim)
+        _validate_scale(self._scale, value.ndim)
         self._update(ti=value)
         self._warn_tiny_scan()
 
@@ -474,7 +515,30 @@ class MPSModel:
 
     @scale.setter
     def scale(self, value):
-        self._scale = _validate_scale(value)
+        self._scale = _validate_scale(value, self._ti.ndim)
+
+    @property
+    def boundary(self):
+        """:class:`str`: Search-window boundary strategy (``"strict"`` or ``"partial"``)."""
+        return self._boundary
+
+    @boundary.setter
+    def boundary(self, value):
+        self._boundary = _validate_boundary(value)
+
+    @property
+    def active_mask(self):
+        """Boolean array or None: True cells are eligible for simulation.
+
+        Active cells may contribute to events. Inactive output remains NaN;
+        conditions outside the mask are rejected. The mask applies to the main
+        simulation and every cleanup pass.
+        """
+        return self._active_mask
+
+    @active_mask.setter
+    def active_mask(self, value):
+        self._active_mask = _validate_active_mask(value)
 
     @property
     def zones(self):
@@ -492,6 +556,7 @@ class MPSModel:
             scan_fraction=1.0,
             threshold=None,
             scan_path="sequential",
+            boundary="strict",
         )
         for name, default in defaults.items():
             val = getattr(self, f"_{name}")

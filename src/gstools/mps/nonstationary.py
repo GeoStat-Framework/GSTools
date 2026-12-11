@@ -1,26 +1,27 @@
-"""Call-time resolution of non-stationarity and zonation specs.
+"""Call-time resolution of :class:`MPSModel` non-stationarity specs.
 
-`MPSModel` stores rotation/scale/zone specs grid-independently; once
-`DirectSampling.__call__` knows the grid, this module resolves each spec into
-its canonical per-node form:
+``MPSModel`` stores ``rotation``/``scale`` specs grid-independently; once
+:meth:`DirectSampling.__call__` knows the grid, :func:`resolve_spec` turns each
+spec into its canonical per-node array of shape ``grid_shape + (n_comp,)`` plus
+a ``stationary`` flag:
 
-- rotation/scale -> array of shape ``grid_shape + (n_comp,)`` plus a
-  ``stationary`` flag. Stationary specs resolve to zero-copy read-only
-  ``np.broadcast_to`` views, so the engine can hoist the transform-matrix
-  construction out of the node loop without paying per-node memory.
-- ``Zone.where`` masks -> one integer selector array over the grid
-  (0 = primary TI, i+1 = ``zones[i]``); overlaps raise.
+- ``n_comp = no_of_angles(dim)`` for rotation, ``dim`` for scale.
+- Stationary (node-independent) specs return a **zero-copy read-only**
+  ``np.broadcast_to`` view, so the engine can hoist the transform-matrix build
+  out of the node loop without paying per-node memory.
 
 Resolution is by **exact shape match**, never ndim heuristics, so a flattened
-per-node map is never silently treated as stationary. Genuine collisions (a
-1-D grid of length ``n_comp``) raise a ValueError naming both interpretations.
+per-node map can never be silently mistaken for a stationary vector. A genuine
+collision — a 1-D grid whose length equals ``n_comp`` — raises, naming both
+interpretations.
 
-Callables are invoked as ``f(*pos)`` with one flat coordinate array per
-dimension, returning ``(n_nodes,)`` (rotation fills the first angle like
-:func:`gstools.tools.set_angles`; scale broadcasts across components) or
-``(n_nodes, n_comp)``. The trailing component axis is a deliberate deviation
-from GSTools vector-field callables (which lead with a ``(dim,)`` axis):
-trailing is what per-node indexing ``arr[tuple(x_i)]`` consumes.
+Callables follow the GSTools mean/trend convention: invoked ``f(*pos)`` with one
+flat coordinate array per dimension, returning ``(n_nodes,)`` (one value per
+node, expanded like a scalar) or ``(n_nodes, n_comp)``.
+
+It also resolves zonation (:func:`resolve_where` / :func:`build_zone_selector`,
+mapping each node to its ``Zone``). All resolved rotation and scale values
+must be finite, and scales must be positive.
 """
 
 import numpy as np
@@ -28,7 +29,14 @@ import numpy as np
 __all__ = ["resolve_spec", "resolve_where", "build_zone_selector"]
 
 
+def _check_finite(arr, name):
+    """Reject NaN/inf; rotation angles and scales must be finite."""
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"MPSModel: all {name} values must be finite.")
+
+
 def _check_positive(arr, name):
+    """Reject non-positive values (scale only)."""
     if not np.all(np.asarray(arr) > 0):
         raise ValueError(
             f"MPSModel: all {name} values must be > 0 "
@@ -37,7 +45,7 @@ def _check_positive(arr, name):
 
 
 def _stationary_view(values, grid_shape, n_comp):
-    """Zero-copy read-only broadcast of an (n_comp,) vector to the grid."""
+    """Zero-copy read-only broadcast of an ``(n_comp,)`` vector to the grid."""
     values = np.ascontiguousarray(values, dtype=np.float64)
     return np.broadcast_to(
         values.reshape((1,) * len(grid_shape) + (n_comp,)),
@@ -45,21 +53,28 @@ def _stationary_view(values, grid_shape, n_comp):
     )
 
 
-def _per_node(vals, n_comp, pad):
-    """One value per node -> ``vals.shape + (n_comp,)``: broadcast across
-    components, or (``pad``) component 0 with zeros elsewhere like ``set_angles``."""
-    if pad and n_comp > 1:
-        out = np.zeros(vals.shape + (n_comp,))
-        out[..., 0] = vals
-        return out
-    return np.broadcast_to(vals[..., None], vals.shape + (n_comp,))
+def _per_node_scalar(values, grid_shape, n_comp, angles):
+    """Expand one value per node to ``grid_shape + (n_comp,)``.
+
+    For angles the value is the first rotation angle and the others are zero,
+    as in :func:`gstools.tools.geometric.set_angles`; otherwise every
+    component gets the value.
+    """
+    values = np.asarray(values, dtype=np.float64).reshape(grid_shape + (1,))
+    if not angles:
+        return np.broadcast_to(values, grid_shape + (n_comp,))
+    full = np.zeros(grid_shape + (n_comp,), dtype=np.float64)
+    if n_comp:
+        full[..., :1] = values
+    return full
 
 
-def _materialize_callable(func, grid_shape, n_comp, pos, name, pad=False):
+def _materialize_callable(func, grid_shape, n_comp, pos, name, angles):
+    """Evaluate a coordinate callable once and reshape to canonical form."""
     n_nodes = int(np.prod(grid_shape))
     vals = np.asarray(func(*pos), dtype=np.float64)
     if vals.shape == (n_nodes,):
-        return _per_node(vals.reshape(grid_shape), n_comp, pad)
+        return _per_node_scalar(vals, grid_shape, n_comp, angles)
     if vals.shape == (n_nodes, n_comp):
         return np.ascontiguousarray(vals).reshape(grid_shape + (n_comp,))
     raise ValueError(
@@ -70,7 +85,7 @@ def _materialize_callable(func, grid_shape, n_comp, pos, name, pad=False):
 
 
 def resolve_spec(
-    spec, grid_shape, n_comp, pos, name, positive=False, pad=False
+    spec, grid_shape, n_comp, pos, name, positive=False, angles=False
 ):
     """Resolve a rotation/scale spec to its canonical per-node array.
 
@@ -81,77 +96,55 @@ def resolve_spec(
     grid_shape : tuple of int
         Simulation grid shape.
     n_comp : int
-        Component count: ``no_of_angles(dim)`` for rotation, ``dim`` for
-        scale.
+        Component count (``no_of_angles(dim)`` for rotation, ``dim`` for scale).
     pos : tuple of numpy.ndarray
-        One flat coordinate array per dimension
-        (:func:`gstools.tools.geometric.generate_grid` output); callables are
-        invoked as ``f(*pos)``.
+        One flat coordinate array per dimension; callables are invoked
+        ``f(*pos)``.
     name : str
         Parameter name for error messages (``"rotation"``/``"scale"``).
     positive : bool, optional
-        Require all resolved values > 0 (scale). Default: False.
-    pad : bool, optional
-        One-value-per-node forms (scalar, grid-shaped map, ``(n_nodes,)``
-        callable) fill component 0 and zero the rest, like
-        :func:`gstools.tools.set_angles` (rotation). ``False`` broadcasts
-        them across components (scale). Default: False.
+        Require all resolved values strictly positive (scale). Default: False.
+    angles : bool, optional
+        Rotation convention: when True, a single value (a scalar, a per-node
+        map shaped like the grid, or a callable returning one value per node)
+        sets only the first rotation angle and the others are zero, as in
+        :func:`gstools.tools.geometric.set_angles`. When False a single value
+        fills every component (a scalar scale dilates every axis).
+        Default: False.
 
     Returns
     -------
-    arr : numpy.ndarray of shape grid_shape + (n_comp,), or None
+    arr : numpy.ndarray of shape ``grid_shape + (n_comp,)``, or None
         Canonical per-node array (``None`` when ``spec`` is ``None``).
         Stationary specs return a zero-copy read-only broadcast view.
     stationary : bool
         True when the value is node-independent (the engine may hoist the
         transform-matrix construction out of the node loop).
-
-    Raises
-    ------
-    ValueError
-        If a value is non-finite (callable) or, with ``positive``, not > 0; a
-        callable returns neither ``(n_nodes,)`` nor ``(n_nodes, n_comp)``; or
-        an array matches no accepted form or is ambiguous (see the module
-        docstring).
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from gstools.mps.nonstationary import resolve_spec
-    >>> grid_shape = (5, 5)
-    >>> x = np.arange(5)
-    >>> y = np.zeros(5)
-    >>> pos = (x, y)
-    >>> spec = 45.0
-    >>> n_comp = 1
-    >>> arr, stationary = resolve_spec(spec, grid_shape, n_comp, pos, "rotation")
-    >>> arr.shape
-    (5, 5, 1)
-    >>> stationary
-    True
-    >>> arr[0, 0]
-    array([45.])
     """
     if spec is None:
         return None, True
     grid_shape = tuple(int(s) for s in grid_shape)
     if callable(spec):
-        arr = _materialize_callable(spec, grid_shape, n_comp, pos, name, pad)
-        if not np.all(np.isfinite(arr)):
-            raise ValueError(
-                f"MPSModel: the {name} callable returned non-finite values."
-            )
+        arr = _materialize_callable(
+            spec, grid_shape, n_comp, pos, name, angles
+        )
+        _check_finite(arr, name)
         if positive:
             _check_positive(arr, name)
         return arr, False
     arr = np.asarray(spec, dtype=np.float64)
+    _check_finite(arr, name)
     if positive:
         _check_positive(arr, name)
     if arr.ndim == 0:
-        return (
-            _stationary_view(_per_node(arr, n_comp, pad), grid_shape, n_comp),
-            True,
-        )
+        if angles:
+            # set_angles convention: scalar sets the first plane, rest zero.
+            vec = np.zeros(n_comp, dtype=np.float64)
+            if n_comp:
+                vec[0] = float(arr)
+        else:
+            vec = np.full(n_comp, float(arr), dtype=np.float64)
+        return _stationary_view(vec, grid_shape, n_comp), True
     is_stationary_form = arr.shape == (n_comp,)
     is_grid_scalar = arr.shape == grid_shape
     is_grid_full = arr.shape == grid_shape + (n_comp,)
@@ -166,7 +159,7 @@ def resolve_spec(
     if is_stationary_form:
         return _stationary_view(arr, grid_shape, n_comp), True
     if is_grid_scalar:
-        return _per_node(arr, n_comp, pad), False
+        return _per_node_scalar(arr, grid_shape, n_comp, angles), False
     if is_grid_full:
         return arr, False
     raise ValueError(
@@ -189,37 +182,13 @@ def resolve_where(where, grid_shape, pos):
     grid_shape : tuple of int
         Simulation grid shape.
     pos : tuple of numpy.ndarray
-        One flat coordinate array per dimension
-        (:func:`gstools.tools.geometric.generate_grid` output); callables are
-        invoked as ``f(*pos)``.
+        One flat coordinate array per dimension; callables are invoked as
+        ``f(*pos)``.
 
     Returns
     -------
     numpy.ndarray of bool, shape grid_shape
         Boolean mask indicating the region.
-
-    Raises
-    ------
-    ValueError
-        If the mask (or the callable's result) is not boolean or does not
-        have the grid shape (a callable may also return ``(n_nodes,)``).
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from gstools.mps.nonstationary import resolve_where
-    >>> grid_shape = (3, 3)
-    >>> x = np.array([0, 0, 0, 1, 1, 1, 2, 2, 2])
-    >>> y = np.array([0, 1, 2, 0, 1, 2, 0, 1, 2])
-    >>> pos = (x, y)
-    >>> where = lambda x, y: x >= 1
-    >>> mask = resolve_where(where, grid_shape, pos)
-    >>> mask.shape
-    (3, 3)
-    >>> mask
-    array([[False, False, False],
-           [ True,  True,  True],
-           [ True,  True,  True]])
     """
     grid_shape = tuple(int(s) for s in grid_shape)
     n_nodes = int(np.prod(grid_shape))
@@ -261,8 +230,7 @@ def build_zone_selector(zones, grid_shape, pos):
     grid_shape : tuple of int
         Simulation grid shape.
     pos : tuple of numpy.ndarray
-        One flat coordinate array per dimension
-        (:func:`gstools.tools.geometric.generate_grid` output); passed to
+        One flat coordinate array per dimension; passed to
         :func:`resolve_where` for each zone.
 
     Returns
@@ -275,27 +243,6 @@ def build_zone_selector(zones, grid_shape, pos):
     ValueError
         When two zones' resolved regions overlap (deterministic — no silent
         precedence order).
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from gstools.mps.nonstationary import build_zone_selector
-    >>> from gstools.mps.zone import Zone
-    >>> from gstools.mps.training_image import TrainingImage
-    >>> ti_a = TrainingImage(np.ones((3, 3)))
-    >>> ti_b = TrainingImage(np.ones((3, 3)) * 2)
-    >>> zone_a = Zone(ti_a, where=lambda x, y: x < 1)
-    >>> zone_b = Zone(ti_b, where=lambda x, y: x >= 2)
-    >>> zones = [zone_a, zone_b]
-    >>> grid_shape = (3, 3)
-    >>> x = np.array([0, 0, 0, 1, 1, 1, 2, 2, 2])
-    >>> y = np.array([0, 1, 2, 0, 1, 2, 0, 1, 2])
-    >>> pos = (x, y)
-    >>> selector = build_zone_selector(zones, grid_shape, pos)
-    >>> selector
-    array([[1, 1, 1],
-           [0, 0, 0],
-           [2, 2, 2]])
     """
     grid_shape = tuple(int(s) for s in grid_shape)
     selector = np.zeros(grid_shape, dtype=np.intp)

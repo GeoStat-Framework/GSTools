@@ -7,6 +7,27 @@ All notable changes to **GSTools** will be documented in this file.
 ### Changes
 
 - drop Cython backend and use Rust as the only backend [#420](https://github.com/GeoStat-Framework/GSTools/pull/420)
+- run Multiple Point Statistics Direct Sampling in GSTools-Core (>= 1.4.0)
+  - one Core call per pass handles neighbour selection, scanning, value
+    retrieval and parallel scheduling, and updates the fields in place
+  - results are bit-identical for any thread count with fixed seeds, within
+    a fixed build and dependency environment
+  - `num_threads=None` and `config.NUM_THREADS=None` use all available cores,
+    as in the other GSTools routines
+  - DS uses the SeedSequence/MT19937 contract `ds-seedsequence-mt19937-v1`, so
+    seeded DS realizations change; other RNG defaults are unchanged. At call
+    time `seed=None` resets the master from entropy and an omitted or NaN seed
+    continues it
+  - `threshold=None` (default) takes the best candidate within the scan
+    budget; a positive threshold accepts the first candidate below it
+  - `gs.mps.PostProcessing` groups the cleanup controls and can override
+    named search settings; categorical fields keep their labels
+  - add active simulation masks through `MPSModel(active_mask=...)`; inactive
+    cells stay NaN and take no part in simulation, events or cleanup.
+    Conditions outside the mask are rejected
+  - a single rotation value, also one per node, sets the first angle only,
+    as elsewhere in GSTools
+  - remove the Python node scheduler and the per-node progress callback
 - add decision-tree based plurigaussian fields [#387](https://github.com/GeoStat-Framework/GSTools/pull/387)
   - instead of spatial rules, as before, decision trees are a more flexible approach
   - each node of the binary tree is a decision based on the values of the SRF

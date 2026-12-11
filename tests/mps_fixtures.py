@@ -2,51 +2,60 @@
 
 import contextlib
 import warnings
+from unittest import mock
 
 import numpy as np
 
-from gstools.mps.distance import compute_node_weights, variable_distance
+from gstools.mps import simulate as _simulate
 from gstools.tools.geometric import generate_grid
+
+
+@contextlib.contextmanager
+def native_threads():
+    """Record the worker count Core reports for main and cleanup passes."""
+    main, cleanup = [], []
+    run, clean = _simulate._mps_simulate_gsc, _simulate._mps_cleanup_pass_gsc
+
+    def run_spy(**kwargs):
+        result = run(**kwargs)
+        main.append(result[3])
+        return result
+
+    def clean_spy(**kwargs):
+        result = clean(**kwargs)
+        cleanup.append(result[2])
+        return result
+
+    with mock.patch.object(
+        _simulate, "_mps_simulate_gsc", run_spy
+    ), mock.patch.object(_simulate, "_mps_cleanup_pass_gsc", clean_spy):
+        yield main, cleanup
+
+
+@contextlib.contextmanager
+def native_calls():
+    """Record each Core engine call as ``(name, search, diagnostics)``."""
+    calls = []
+
+    def spy(name):
+        native = getattr(_simulate, name)
+
+        def call(**kwargs):
+            result = native(**kwargs)
+            calls.append((name, kwargs["search"], result))
+            return result
+
+        return call
+
+    with contextlib.ExitStack() as stack:
+        for name in ("_mps_simulate_gsc", "_mps_cleanup_pass_gsc"):
+            stack.enter_context(mock.patch.object(_simulate, name, spy(name)))
+        yield calls
 
 
 def flat_pos(grid_shape):
     """Flat per-dimension coordinate arrays for a unit-spaced grid."""
     return generate_grid([np.arange(s, dtype=float) for s in grid_shape])
-
-
-def _var_dist(
-    var,
-    de_sim,
-    row,
-    cond_mask=None,
-    cond_weight=1.0,
-    lag_norms=None,
-    d_max=None,
-):
-    """``variable_distance`` with node weights built the way the scan does."""
-    w = compute_node_weights(
-        len(de_sim), lag_norms, var.distance_power, cond_mask, cond_weight
-    )
-    return variable_distance(
-        var, de_sim, row, w, var.d_max if d_max is None else d_max
-    )
-
-
-def uni_dist(ti, de_sim, de_ti, **kw):
-    """Univariate data-event distance via the vectorized production path."""
-    row = np.asarray(de_ti, dtype=float)[np.newaxis, :]
-    return float(_var_dist(ti.variable(), de_sim, row, **kw)[0])
-
-
-def mv_dist(ti, de_sim, de_ti, **kw):
-    """Multivariate joint data-event distance via the vectorized path."""
-    total = 0.0
-    for v in ti.variables:
-        row = np.asarray(de_ti[v.name], dtype=float)[np.newaxis, :]
-        total += ti.weights[v.name] * float(
-            _var_dist(v, de_sim[v.name], row, **kw)[0]
-        )
-    return total
 
 
 @contextlib.contextmanager

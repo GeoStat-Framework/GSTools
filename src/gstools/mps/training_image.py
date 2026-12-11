@@ -10,11 +10,13 @@ The following classes and functions are provided
    TrainingImage
 """
 
+import functools
 import warnings
 
 import numpy as np
 
-from gstools.mps._validation import check_float64_integers, exact_count
+# gstools.mps._core checks the installed gstools_core MPS interface.
+from gstools.mps._validation import _validate_real_data, exact_count
 
 __all__ = ["Variable", "TrainingImage"]
 
@@ -28,10 +30,18 @@ def _any_float_nan(*arrays):
 
 
 def _data_range(arr):
-    """``max - min`` of the finite values; ``1.0`` if constant or undefined.
+    """Continuous data range over *defined* cells (NaN excluded).
 
-    Integer extrema are subtracted as Python ints; float extrema are widened to
-    float64 first. Raises ``ValueError`` if the float64 spread overflows.
+    Returns the ``max - min`` spread of the finite values, or ``1.0`` when the
+    array is constant or entirely undefined (avoids a zero/NaN normalizer).
+
+    Integer extrema are subtracted as Python integers before float conversion.
+    Floating extrema are each widened before subtraction, so their dtype cannot
+    overflow the subtraction: e.g. ``int8`` ``[-128, 127]`` yields
+    ``255`` rather than the ``1`` that ``int8(127) - int8(-128)`` wraps to, and
+    ``float32`` extrema do not saturate to ``inf``. A genuinely non-constant
+    range that still exceeds float64 is a hard error rather than a silent
+    ``inf`` normalizer that would collapse every distance to zero.
     """
     finite = arr[np.isfinite(arr)]
     if finite.size == 0:
@@ -122,6 +132,8 @@ def _check_category_codes(values, n_cat, context):
     ``context`` prefixes the error message with what was checked.
     """
     finite_vals = np.asarray(values, dtype=np.double)
+    if np.isinf(finite_vals).any():
+        raise ValueError(f"{context}: infinite category values are invalid.")
     finite_vals = finite_vals[np.isfinite(finite_vals)]
     if not finite_vals.size:
         return
@@ -137,24 +149,62 @@ def _check_category_codes(values, n_cat, context):
         )
 
 
-def _view_variable(var, slices):
-    """Variable sharing ``var``'s configuration with ``data = var.data[slices]`` (a view, no copy)."""
-    return Variable._derive(var, data=var.data[slices])
-
-
 _SENTINEL = object()
-
 ANON_NAME = "field"
 
-SEARCH_FIELDS = (
-    "distance",
-    "weight",
-    "n_neighbors",
-    "max_radius",
-    "penalty_matrix",
-    "distance_power",
-    "cond_weight",
+SEARCH_FIELDS = frozenset(
+    {
+        "distance",
+        "weight",
+        "n_neighbors",
+        "max_radius",
+        "penalty_matrix",
+        "distance_power",
+        "cond_weight",
+    }
 )
+
+
+def _record_explicit(init):
+    """Remember which search-config fields the caller passed explicitly.
+
+    Used by post-processing overrides: ``ti.variable(name).replace(distance=…)``
+    must apply only the fields the caller actually set, inheriting the rest from
+    the primary variable (see :func:`_resolve_post_ti`).
+    """
+
+    @functools.wraps(init)
+    def wrapper(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self._explicit = frozenset(kwargs) & SEARCH_FIELDS
+
+    return wrapper
+
+
+def _view_variable(var, slices):
+    """Variable sharing ``var``'s configuration with ``data = var.data[slices]``.
+
+    The data is a NumPy **view** (no copy; the parent buffer is module-owned
+    and frozen, so ``Variable.__init__`` is told to skip copying it).
+    ``d_max``/``has_nan`` are recomputed from the sliced data as a side
+    effect of delegating to ``Variable``'s own constructor.
+    """
+    view = var.data[slices]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return Variable(
+            var._name,
+            view,
+            categorical=var._categorical,
+            distance=var._distance,
+            weight=var._weight,
+            n_neighbors=var._n_neighbors,
+            max_radius=var._max_radius,
+            penalty_matrix=var._penalty_matrix,
+            distance_power=var._distance_power,
+            cond_weight=var._cond_weight,
+            _trusted=True,
+        )
 
 
 class Variable:
@@ -163,65 +213,27 @@ class Variable:
     Parameters
     ----------
     name : str
-        Valid Python identifier (unique within a TrainingImage).
+        Valid Python identifier, unique within a TrainingImage. A bare array
+        passed to :class:`TrainingImage` becomes a variable named ``"field"``.
     data : numpy.ndarray
-        n-D array; copied at construction and then read-only.
+        n-D array. Copied defensively at construction.
     categorical : bool, optional
         Whether the variable is categorical. Default: ``True``.
     distance : str, optional
-        Distance metric of a continuous variable: ``"l1"`` (default),
-        ``"l<p>"`` with finite ``p > 0`` (e.g. ``"l2"``, ``"l3.5"``),
-        ``"variation"`` or ``"variation<p>"``. A categorical variable only
-        accepts ``"l1"`` (its mismatch distance does not use it); any other
-        value raises. With ``"variation"``, a realised data event of one
-        point (e.g. a small ``max_radius``) gives zero distance for every
-        candidate.
+        Continuous-distance metric: ``"l1"`` (default), ``"l2"``, ``"lp"``
+        (p > 0), ``"variation"``, ``"variation<p>"``. Ignored when
+        ``categorical=True``.
     weight : float or None, optional
-        Relative weight in the multivariate joint distance, finite and
-        ``>= 0``. ``None`` means equal share; weights must be set on every
-        variable of a :class:`TrainingImage` or on none. Default: ``None``.
+        Relative weight for the multivariate joint distance. ``None`` means
+        equal share (resolved at ``TrainingImage`` level). Default: ``None``.
     n_neighbors : int, optional
-        Maximum neighbours in the data event, ``>= 1`` (``>= 2`` for
-        ``"variation"``). Default: 32.
+        Maximum neighbours in the data event. Default: 32.
     max_radius : float or None, optional
-        Exclude SG neighbours beyond this Euclidean distance (in grid cells,
-        finite and ``>= 1``) from the data event. ``None`` → no limit
-        (default).
-    penalty_matrix : numpy.ndarray or None, optional
-        ``(C, C)`` per-category mismatch penalty matrix ``T[u, v]`` for
-        categorical variables. ``T[u, u] == 0``
-        and ``T[u, v] ∈ (0, 1]`` for ``u != v``; asymmetric matrices are
-        allowed. ``None`` (default) uses the standard binary mismatch.
-        Only valid when ``categorical=True``; ``data`` must then contain
-        non-negative integer-valued codes ``< C`` at every finite cell.
-    distance_power : float, optional
-        Exponent δ for spatial-decay weighting of this variable's
-        neighbours (Mariethoz2010 Eq. 3), finite and ``>= 0``. ``0.0`` →
-        uniform weights (default). ``1.0`` → closer neighbours weighted
-        more heavily.
-    cond_weight : float, optional
-        Weight multiplier for this variable's conditioning nodes in the
-        distance (Meerschman2013 §6, Mariethoz2010 ¶26), finite and
-        ``>= 0``. Default: 1.0.
-
-    Raises
-    ------
-    ValueError
-        If ``name`` is not an identifier, ``data`` contains ``+-inf`` or
-        integers not exact in float64, or a search setting is invalid or
-        inconsistent with the data (e.g. a ``penalty_matrix`` on a
-        continuous variable).
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> import gstools as gs
-    >>> facies = np.indices((10, 10)).sum(axis=0) % 2.0
-    >>> var = gs.mps.Variable("facies", facies, n_neighbors=8, max_radius=3.0)
-    >>> var.n_neighbors, var.max_radius
-    (8, 3.0)
+        Exclude SG neighbours beyond this Euclidean distance from the data
+        event. ``None`` → no limit (default).
     """
 
+    @_record_explicit
     def __init__(
         self,
         name,
@@ -235,16 +247,22 @@ class Variable:
         penalty_matrix=None,
         distance_power=0.0,
         cond_weight=1.0,
+        _trusted=False,
     ):
         if not isinstance(name, str) or not name.isidentifier():
             raise ValueError(
                 f"Variable: name must be a valid Python identifier, got {name!r}."
             )
         self._name = name
-        check_float64_integers(
-            data, bool(categorical), f"Variable {name!r}: data"
-        )
-        self._data = np.array(data, copy=True)
+        # Defensive copy of external data. Only module-internal callers
+        # (``replace()``, ``_view_variable()``) pass ``_trusted=True``: they
+        # hand in this module's own already-frozen buffer. A read-only *view*
+        # of a writable base is not safe to share, so the flag is never
+        # inferred from ``flags.writeable``. has_nan/d_max are still recomputed.
+        data_arr = np.asarray(data)
+        if not _trusted:
+            _validate_real_data(data, bool(categorical), f"Variable {name!r}")
+        self._data = data_arr if _trusted else np.array(data_arr, copy=True)
         if (
             np.issubdtype(self._data.dtype, np.floating)
             and np.isinf(self._data).any()
@@ -254,6 +272,31 @@ class Variable:
                 "undefined cells."
             )
         self._categorical = bool(categorical)
+        self._distance = str(distance)
+        self._weight = None if weight is None else float(weight)
+        if self._weight is not None and not 0 <= self._weight < np.inf:
+            raise ValueError(
+                f"Variable {name!r}: weight must be finite and >= 0, got {weight!r}."
+            )
+        self._distance_power = float(distance_power)
+        if not 0 <= self._distance_power < np.inf:
+            raise ValueError(
+                "Variable: distance_power must be finite and >= 0, got "
+                f"{distance_power!r}."
+            )
+        self._cond_weight = float(cond_weight)
+        if not 0 <= self._cond_weight < np.inf:
+            raise ValueError(
+                f"Variable: cond_weight must be finite and >= 0, got "
+                f"{cond_weight!r}."
+            )
+        if max_radius is not None and not (
+            np.isfinite(float(max_radius)) and float(max_radius) > 0
+        ):
+            raise ValueError(
+                f"Variable: max_radius must be a finite positive float or None, got {max_radius!r}."
+            )
+        self._max_radius = None if max_radius is None else float(max_radius)
         self._has_nan = _any_float_nan(self._data)
         if self._has_nan:
             warnings.warn(
@@ -263,108 +306,30 @@ class Variable:
                 UserWarning,
                 stacklevel=2,
             )
-        self._d_max = None if self._categorical else _data_range(self._data)
-        self._configure(
-            distance=distance,
-            weight=weight,
-            n_neighbors=n_neighbors,
-            max_radius=max_radius,
-            penalty_matrix=penalty_matrix,
-            distance_power=distance_power,
-            cond_weight=cond_weight,
+        if not self._categorical:
+            self._p_norm, self._variation_p_norm = _parse_distance(
+                self._distance
+            )
+            self._d_max = _data_range(self._data)
+        else:
+            self._p_norm = None
+            self._variation_p_norm = None
+            self._d_max = None
+        self._penalty_matrix = self._validate_penalty_matrix(penalty_matrix)
+        self._n_neighbors = _validate_n_neighbors(
+            n_neighbors, self._variation_p_norm
         )
         # Mark the data array read-only: the engine reads it directly and
         # nothing downstream should ever write through .data.
         self._data.flags.writeable = False
 
-    def _configure(self, **fields):
-        """Validate and set the given ``SEARCH_FIELDS`` (the data is never touched)."""
-        name = self._name
-        if "distance" in fields:
-            distance = str(fields["distance"])
-            if self._categorical:
-                if distance.lower() != "l1":
-                    raise ValueError(
-                        f"Variable {name!r}: distance={distance!r} only applies "
-                        "to continuous variables; pass categorical=False."
-                    )
-                p_norm = variation_p_norm = None
-            else:
-                p_norm, variation_p_norm = _parse_distance(distance)
-            self._distance = distance
-            self._p_norm, self._variation_p_norm = p_norm, variation_p_norm
-        if "weight" in fields:
-            weight = fields["weight"]
-            weight = None if weight is None else float(weight)
-            if weight is not None and not 0 <= weight < np.inf:
-                raise ValueError(
-                    f"Variable {name!r}: weight must be finite and >= 0, "
-                    f"got {weight!r}."
-                )
-            self._weight = weight
-        if "max_radius" in fields:
-            max_radius = fields["max_radius"]
-            if max_radius is not None and not 1 <= float(max_radius) < np.inf:
-                raise ValueError(
-                    "Variable: max_radius is in grid cells and must be finite "
-                    f"and >= 1 (None for no limit), got {max_radius!r}."
-                )
-            self._max_radius = (
-                None if max_radius is None else float(max_radius)
-            )
-        if "penalty_matrix" in fields:
-            self._penalty_matrix = self._validate_penalty_matrix(
-                fields["penalty_matrix"]
-            )
-        if "distance_power" in fields:
-            power = float(fields["distance_power"])
-            if not 0 <= power < np.inf:
-                raise ValueError(
-                    "Variable: distance_power must be finite and >= 0, got "
-                    f"{fields['distance_power']!r}."
-                )
-            self._distance_power = power
-        if "cond_weight" in fields:
-            cond_weight = float(fields["cond_weight"])
-            if not 0 <= cond_weight < np.inf:
-                raise ValueError(
-                    "Variable: cond_weight must be finite and >= 0, got "
-                    f"{fields['cond_weight']!r}."
-                )
-            self._cond_weight = cond_weight
-        if "n_neighbors" in fields or "distance" in fields:
-            n = (
-                fields["n_neighbors"]
-                if "n_neighbors" in fields
-                else self._n_neighbors
-            )
-            self._n_neighbors = _validate_n_neighbors(
-                n, self._variation_p_norm
-            )
-
-    @classmethod
-    def _derive(cls, source, data=None, **changes):
-        """Copy of ``source`` sharing its frozen buffer, validating only ``changes``.
-
-        With ``data`` (a view of the source's buffer) the NaN flag and range
-        are recomputed from it; otherwise they are copied from the source.
-        """
-        new = object.__new__(cls)
-        new.__dict__.update(source.__dict__)
-        if data is not None:
-            new._data = data
-            new._has_nan = _any_float_nan(data)
-            new._d_max = None if new._categorical else _data_range(data)
-        new._configure(**changes)
-        return new
-
     def _validate_penalty_matrix(self, penalty_matrix):
         """Validate and freeze a per-category penalty matrix, or return None.
 
-        Constraints: 2-D square, zero diagonal,
-        off-diagonal entries in ``(0, 1]``; asymmetric matrices are allowed.
-        The variable's own data must contain non-negative integer-valued
-        codes ``< C`` at every finite cell.
+        Constraints: 2-D square, zero diagonal, off-diagonal entries in
+        ``(0, 1]`` (NaN rejected); asymmetric matrices are allowed. The
+        variable's own data must contain non-negative integer-valued codes
+        ``< C`` at every finite cell.
         """
         if penalty_matrix is None:
             return None
@@ -373,6 +338,7 @@ class Variable:
                 f"Variable {self._name!r}: penalty_matrix is only valid for "
                 "categorical variables (categorical=False was given)."
             )
+        _validate_real_data(penalty_matrix, False, "penalty_matrix")
         mat = np.array(penalty_matrix, copy=True, dtype=np.float64)
         if mat.ndim != 2 or mat.shape[0] != mat.shape[1]:
             raise ValueError(
@@ -380,6 +346,10 @@ class Variable:
                 f"array, got shape {mat.shape!r}."
             )
         n_cat = mat.shape[0]
+        if n_cat == 0:
+            raise ValueError(
+                "Variable: penalty_matrix must have at least one category."
+            )
         diag = np.diagonal(mat)
         bad_diag = np.flatnonzero(diag != 0.0)
         if bad_diag.size:
@@ -465,54 +435,65 @@ class Variable:
         return self._max_radius
 
     @property
-    def penalty_matrix(self):
-        """:class:`numpy.ndarray` of shape (C, C) or None: Per-category mismatch penalties; None uses the default binary mismatch."""
-        return self._penalty_matrix
-
-    @property
     def distance_power(self):
-        """:class:`float`: Spatial-decay exponent δ (Mariethoz2010 Eq. 3)."""
+        """:class:`float`: Spatial-decay exponent δ for node weighting [Mariethoz2010]_."""
         return self._distance_power
 
     @property
     def cond_weight(self):
-        """:class:`float`: Weight multiplier for this variable's conditioning nodes."""
+        """:class:`float`: Weight multiplier for conditioning nodes of this variable."""
         return self._cond_weight
+
+    @property
+    def penalty_matrix(self):
+        """:class:`numpy.ndarray` or None: Frozen per-category penalty matrix (read-only)."""
+        return self._penalty_matrix
 
     @property
     def n_neighbors(self):
         """:class:`int`: Maximum neighbours in the data event."""
         return self._n_neighbors
 
-    def replace(self, **changes):
-        """New Variable sharing this one's data; only the search fields in ``changes`` differ.
+    def replace(self, **overrides):
+        """New Variable sharing this one's data buffer; only search config differs.
 
-        Parameters
-        ----------
-        **changes
-            New values for any of ``distance``, ``weight``, ``n_neighbors``,
-            ``max_radius``, ``penalty_matrix``, ``distance_power`` and
-            ``cond_weight`` (see :class:`Variable`).
-
-        Raises
-        ------
-        ValueError
-            If ``changes`` names ``data``, ``categorical`` or an unknown
-            field, or a value is invalid.
+        No copy: the buffer is this module's own frozen array, so sharing it is
+        safe (``_trusted`` skips the copy). ``data`` and ``categorical`` cannot
+        be overridden -- they define what the variable *is*; construct a new
+        Variable instead.
         """
-        if "data" in changes or "categorical" in changes:
+        if "data" in overrides or "categorical" in overrides:
             raise ValueError(
                 "Variable.replace(): 'data' and 'categorical' cannot be "
                 "overridden here -- they define what the variable is; "
                 "construct a new Variable instead."
             )
-        unknown = set(changes) - set(SEARCH_FIELDS)
+        unknown = set(overrides) - SEARCH_FIELDS
         if unknown:
             raise ValueError(
                 f"Variable.replace(): unknown field(s) {sorted(unknown)!r}; "
                 f"valid fields are {sorted(SEARCH_FIELDS)!r}."
             )
-        return Variable._derive(self, **changes)
+        kwargs = dict(
+            categorical=self._categorical,
+            distance=self._distance,
+            weight=self._weight,
+            n_neighbors=self._n_neighbors,
+            max_radius=self._max_radius,
+            penalty_matrix=self._penalty_matrix,
+            distance_power=self._distance_power,
+            cond_weight=self._cond_weight,
+        )
+        kwargs.update(overrides)
+        # data/categorical are unchanged, so has_nan is already known --
+        # suppress the NaN warning re-firing on every replace().
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            variable = Variable(
+                self._name, self._data, _trusted=True, **kwargs
+            )
+        variable._explicit = frozenset(overrides)
+        return variable
 
     def __repr__(self):
         parts = [
@@ -521,65 +502,47 @@ class Variable:
             f"distance={self._distance!r}",
             f"n_neighbors={self._n_neighbors}",
         ]
-        if self._weight is not None:
-            parts.append(f"weight={self._weight!r}")
         if self._max_radius is not None:
             parts.append(f"max_radius={self._max_radius!r}")
         if self._penalty_matrix is not None:
             parts.append(f"penalty_matrix={self._penalty_matrix.shape!r}")
-        if self._distance_power != 0.0:
-            parts.append(f"distance_power={self._distance_power!r}")
-        if self._cond_weight != 1.0:
-            parts.append(f"cond_weight={self._cond_weight!r}")
         return ", ".join(parts) + ")"
 
 
 class TrainingImage:
     """Training image for multiple point statistics simulation.
 
-    The MPS analogue of :class:`gstools.CovModel`: holds the training
-    data as one or more :class:`Variable` objects, which carry the
-    per-variable distance and search settings, plus their joint weights.
+    The MPS analogue of :class:`gstools.CovModel`: encapsulates training
+    data and the distance function for comparing data events.
 
     Parameters
     ----------
-    data : :class:`numpy.ndarray`, :class:`Variable`, or list of :class:`Variable`
-        Training image data. A numpy array becomes one variable named
-        ``"field"``; a list or tuple of :class:`Variable` objects gives a named
-        variable each. A list or tuple makes a simulation return a
-        ``{name: array}`` dict; an array or a single :class:`Variable` makes it
-        return an array.
-    categorical, distance, n_neighbors, max_radius, penalty_matrix : optional
-    distance_power, cond_weight : optional
-        Array-input sugar, forwarded to the ``"field"`` :class:`Variable`
-        (see there; defaults are those of :class:`Variable`). Not allowed when
-        ``data`` is a :class:`Variable` or a list or tuple of them, and
-        ``distance`` needs ``categorical=False``.
-
-    Raises
-    ------
-    TypeError
-        If ``data`` is an empty list or holds a non-:class:`Variable`.
-    ValueError
-        If sugar arguments are given with :class:`Variable` input, ``distance``
-        is given without ``categorical``, variable names repeat, shapes
-        differ, or weights are mixed (some ``None``) or sum to zero.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> import gstools as gs
-    >>> ti = gs.mps.TrainingImage(np.zeros((100, 100)))
-    >>> ti.shape
-    (100, 100)
-    >>> ti_mv = gs.mps.TrainingImage(
-    ...     [
-    ...         gs.mps.Variable("a", np.zeros((10, 10))),
-    ...         gs.mps.Variable("b", np.ones((10, 10)), categorical=False),
-    ...     ]
-    ... )
-    >>> ti_mv.weights
-    {'a': 0.5, 'b': 0.5}
+    data : numpy.ndarray, Variable, or list or tuple of Variable
+        A bare array creates a variable named ``"field"``. Preconfigured
+        variables keep their names and declaration order. A collection with
+        one variable behaves like a single Variable.
+    categorical : :class:`bool`, optional
+        Whether the variable is categorical (univariate TIs only). Default: ``True``.
+    distance : :class:`str`, optional
+        Distance metric for continuous variables (univariate TIs only):
+        ``"l1"`` (default), ``"l2"``, ``"lp"`` (p > 0), ``"variation"``,
+        ``"variation<p>"``. Ignored when ``categorical=True``.
+    n_neighbors : :class:`int`, optional
+        Maximum neighbours in the data event (univariate TIs only). Default: 32.
+    max_radius : :class:`float` or None, optional
+        Exclude SG neighbours beyond this distance (univariate TIs only). Default: None.
+    penalty_matrix : array-like, optional
+        Categorical mismatch costs for bare-array input. See :class:`Variable`
+        for the required shape and category codes.
+    distance_power : :class:`float`, optional
+        Exponent δ for spatial-decay weighting of neighbours
+        [Mariethoz2010]_. Applied to **all** distance types.
+        ``0.0`` → uniform weights (oracle-compatible default).
+        ``1.0`` → closer neighbours weighted more heavily. Bare-array
+        (univariate) sugar only — set it on each :class:`Variable` otherwise.
+    cond_weight : :class:`float`, optional
+        Weight multiplier for conditioning nodes of this variable. Bare-array
+        (univariate) sugar only — set it on each :class:`Variable` otherwise.
     """
 
     def __init__(
@@ -626,19 +589,13 @@ class TrainingImage:
                 )
             self._init_from_variables([data])
         else:
-            if categorical is _SENTINEL and distance is not _SENTINEL:
-                raise ValueError(
-                    "TrainingImage: distance is given but categorical "
-                    "defaults to True (distance is then unused); pass "
-                    "categorical=False for continuous data."
-                )
             self._init_from_variables([Variable(ANON_NAME, data, **given)])
 
     def _init_from_variables(self, var_list):
         if not var_list or not all(isinstance(v, Variable) for v in var_list):
             raise TypeError(
-                "TrainingImage: data must be a numpy.ndarray, a Variable, or a "
-                "non-empty list or tuple of Variable objects."
+                "TrainingImage: data must be a numpy.ndarray (univariate) or a "
+                "non-empty list of Variable objects (multivariate)."
             )
         names = [v.name for v in var_list]
         if len(set(names)) != len(names):
@@ -650,6 +607,7 @@ class TrainingImage:
             raise ValueError(
                 "TrainingImage: All variables must have the same shape."
             )
+        self._multivariate = len(var_list) > 1
         self._variables = list(var_list)
         self._var_map = {v.name: v for v in self._variables}
         self._shape = shapes.pop()
@@ -659,7 +617,7 @@ class TrainingImage:
         # mixed → error.
         raw = [v.weight for v in var_list]
         n = len(var_list)
-        if all(w is None for w in raw):
+        if n == 1 or all(w is None for w in raw):
             self._normalized_weights = {v.name: 1.0 / n for v in var_list}
         elif any(w is None for w in raw):
             raise ValueError(
@@ -667,16 +625,21 @@ class TrainingImage:
                 "Either specify weight on every Variable or on none."
             )
         else:
-            total = sum(raw)
-            if not np.isfinite(total):  # huge weights: rescale to avoid inf
-                raw = [w / max(raw) for w in raw]
-                total = sum(raw)
-            if total <= 0:
+            # Normalize after scaling by the largest positive weight:
+            # summing raw weights first overflows to inf for large finite
+            # inputs such as [1e308, 1e308] and then normalizes to [0, 0],
+            # violating the sum-to-one joint-distance contract. Dividing by the
+            # max keeps every term in [0, 1]; the result is invariant to a
+            # common positive rescaling of the weights.
+            scale = max(raw)
+            if scale <= 0:
                 raise ValueError(
                     "TrainingImage: sum of weights must be positive."
                 )
+            scaled = [w / scale for w in raw]
+            total = sum(scaled)
             self._normalized_weights = {
-                v.name: w / total for v, w in zip(var_list, raw)
+                v.name: s / total for v, s in zip(var_list, scaled)
             }
 
     # ------------------------------------------------------------------
@@ -687,6 +650,18 @@ class TrainingImage:
     def has_nan(self):
         """:class:`bool`: True if any Variable contains NaN."""
         return self._has_nan
+
+    @property
+    def _sole_variable(self):
+        """The single Variable of a univariate TI, whatever its name."""
+        return next(iter(self._var_map.values()))
+
+    @property
+    def data(self):
+        """:class:`numpy.ndarray` or None: Raw data for univariate TIs; None for MV."""
+        if self._multivariate:
+            return None
+        return self._sole_variable.data
 
     @property
     def ndim(self):
@@ -700,17 +675,17 @@ class TrainingImage:
 
     @property
     def multivariate(self):
-        """:class:`bool`: True if the TI has more than one variable."""
-        return len(self._variables) > 1
+        """:class:`bool`: True for Variable-list TIs; False for bare-array TIs."""
+        return self._multivariate
 
     @property
     def variables(self):
-        """:class:`list` of :class:`Variable`: All variables (at least one, unique names)."""
+        """:class:`list` of :class:`Variable`: All variables (univariate has one entry)."""
         return list(self._variables)
 
     @property
     def weights(self):
-        """:class:`dict`: Normalized ``{name: float}`` weights (sum to 1)."""
+        """:class:`dict`: Normalized weights by variable name."""
         return dict(self._normalized_weights)
 
     def variable(self, name=_SENTINEL):
@@ -724,13 +699,6 @@ class TrainingImage:
         Returns
         -------
         Variable
-
-        Raises
-        ------
-        TypeError
-            If ``name`` is omitted and the TI has several variables.
-        KeyError
-            If no variable has this name.
         """
         if name is _SENTINEL:
             if len(self._variables) != 1:
@@ -789,7 +757,9 @@ class TrainingImage:
         """Return a TrainingImage **view** over a sub-region of this TI.
 
         Supports zonated simulation from sub-regions of one large TI
-        (Mariethoz2010 ¶40) without copying data.
+        (Mariethoz et al. 2010, para [40]) without copying data. Per-variable
+        ``d_max`` is recomputed from the sliced data; all other per-variable
+        settings carry over unchanged.
 
         Parameters
         ----------
@@ -800,31 +770,78 @@ class TrainingImage:
         Returns
         -------
         TrainingImage
-            A view sharing this TI's data buffers. Per-variable ``d_max`` is
-            recomputed from the sliced data; every other per-variable setting
-            carries over unchanged.
-
-        Raises
-        ------
-        ValueError
-            If ``slices`` is not one slice per dimension, or a slice has a
-            step other than 1, is out of bounds or is empty.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> import gstools as gs
-        >>> ti = gs.mps.TrainingImage(np.zeros((100, 100)))
-        >>> sub = ti.window(np.s_[:50, 25:75])
-        >>> sub.shape
-        (50, 50)
+            A view sharing this TI's data buffers.
         """
         slices = self._validate_window_slices(slices)
         new_vars = [_view_variable(v, slices) for v in self._variables]
-        return TrainingImage(new_vars[0] if len(new_vars) == 1 else new_vars)
+        return (
+            TrainingImage(new_vars)
+            if self._multivariate
+            else TrainingImage(new_vars[0])
+        )
+
+    @property
+    def categorical(self):
+        """:class:`bool`: Whether the variable is categorical (univariate TIs only)."""
+        if self._multivariate:
+            raise AttributeError(
+                "TrainingImage.categorical is not available for multivariate TIs. "
+                "Use ti.variable(name).categorical."
+            )
+        return self._sole_variable.categorical
+
+    @property
+    def distance_type(self):
+        """:class:`str`: Distance metric string (univariate TIs only)."""
+        if self._multivariate:
+            raise AttributeError(
+                "TrainingImage.distance_type is not available for multivariate TIs. "
+                "Use ti.variable(name).distance."
+            )
+        return self._sole_variable.distance
+
+    @property
+    def distance_power(self):
+        """:class:`float`: Spatial-decay exponent δ (univariate TIs only).
+
+        Per-variable for multivariate TIs; use ``ti.variable(name).distance_power``.
+        """
+        if self._multivariate:
+            raise AttributeError(
+                "TrainingImage.distance_power is not available for multivariate "
+                "TIs. Use ti.variable(name).distance_power."
+            )
+        return self._sole_variable.distance_power
 
     def __repr__(self):
-        variables = ", ".join(repr(v) for v in self._variables)
-        if len(self._variables) > 1:
-            variables = f"[{variables}]"
-        return f"TrainingImage({variables})"
+        if self._multivariate:
+            names = [v.name for v in self._variables]
+            return f"TrainingImage(variables={names!r}, shape={self.shape})"
+        v = self._sole_variable
+        return (
+            f"TrainingImage(shape={self.shape}, "
+            f"categorical={v.categorical}, "
+            f"distance={v.distance!r})"
+        )
+
+
+def _post_pass_n_neighbors(post_ti, p_f):
+    """Post-pass ``n_neighbors`` per variable: ``round(n / p_f)``, floored at 1.
+
+    Raises ``ValueError`` when a ``distance="variation"`` variable would get
+    fewer than 2 neighbours (a one-point event has no local mean).
+    """
+    n_k = {}
+    for v in post_ti.variables:
+        n = max(1, int(round(v.n_neighbors / p_f)))
+        if v.variation_p_norm is not None and n < 2:
+            raise ValueError(
+                "post-processing: "
+                + (f"variable {v.name!r}" if v.name is not None else "the TI")
+                + " has distance='variation' "
+                f"with n_neighbors={v.n_neighbors}; post_processing_factor="
+                f"{p_f:g} gives {n} post-pass neighbour(s), but variation "
+                "needs >= 2."
+            )
+        n_k[v.name] = n
+    return n_k

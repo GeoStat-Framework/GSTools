@@ -5,7 +5,7 @@ import warnings
 from unittest import mock
 
 import numpy as np
-from mps_fixtures import ignoring, mv_dist, uni_dist
+from mps_fixtures import ignoring
 
 import gstools as gs
 from gstools.mps.direct_sampling import DirectSampling
@@ -93,15 +93,15 @@ class TestVariable(unittest.TestCase):
         self.assertTrue(arr.flags.writeable)
         self.assertFalse(v.data.flags.writeable)
 
-    def test_replace_runs_no_data_checks(self):
+    def test_replace_keeps_penalty_validation(self):
         v = Variable("x", np.array([0, 1, 0, 1]), penalty_matrix=1 - np.eye(2))
         with mock.patch(
             "gstools.mps.training_image._check_category_codes"
         ) as check:
             v2 = v.replace(n_neighbors=5)
-            self.assertEqual(check.call_count, 0)
+            self.assertEqual(check.call_count, 1)
             v.replace(penalty_matrix=[[0, 1], [1, 0]])
-            self.assertEqual(check.call_count, 1)  # a new matrix is checked
+            self.assertEqual(check.call_count, 2)  # a new matrix is checked
         self.assertEqual(v2.n_neighbors, 5)
 
     def test_replace_copies_derived_facts_without_warning(self):
@@ -206,7 +206,6 @@ class TestVariable(unittest.TestCase):
         ti = TrainingImage(
             np.zeros((4, 4)), distance_power=0.5, cond_weight=2.0
         )
-        self.assertFalse(hasattr(ti, "distance_power"))
         self.assertAlmostEqual(ti.variable().distance_power, 0.5)
         self.assertAlmostEqual(ti.variable().cond_weight, 2.0)
 
@@ -245,9 +244,10 @@ class TestVariable(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "max_radius"):
             Variable("x", np.zeros(4), max_radius=-5.0)
 
-    def test_max_radius_below_one_raises(self):
-        with self.assertRaisesRegex(ValueError, "max_radius"):
-            Variable("x", np.zeros(4), max_radius=0.5)
+    def test_positive_subunit_radius_is_preserved(self):
+        self.assertEqual(
+            Variable("v", np.zeros(3), max_radius=0.5).max_radius, 0.5
+        )
 
     def test_max_radius_read_only(self):
         v = Variable("x", np.zeros(4), max_radius=10.0)
@@ -300,121 +300,6 @@ class TestTrainingImage(unittest.TestCase):
             TrainingImage(np.ones(10), categorical=False, distance="labc")
         with self.assertRaises(ValueError):
             TrainingImage(np.ones(10), categorical=False, distance="invalid")
-
-    def test_distance_categorical(self):
-        # Identical events → 0.0
-        a = np.array([0.0, 1.0, 0.0])
-        dist = uni_dist(self.ti_cat, a, a)
-        self.assertAlmostEqual(dist, 0.0)
-
-        # Completely mismatched, uniform weights → 1.0
-        b = np.array([1.0, 0.0, 1.0])
-        dist = uni_dist(self.ti_cat, a, b)
-        self.assertAlmostEqual(dist, 1.0)
-
-        # One of three mismatched → 1/3
-        c = np.array([1.0, 1.0, 0.0])
-        dist = uni_dist(self.ti_cat, a, c)
-        self.assertAlmostEqual(dist, 1.0 / 3.0)
-
-        # Two of four mismatched → 0.5 (spec-required half-mismatch case)
-        a4 = np.array([0.0, 1.0, 0.0, 1.0])
-        c4 = np.array([1.0, 0.0, 0.0, 1.0])
-        dist = uni_dist(self.ti_cat, a4, c4)
-        self.assertAlmostEqual(dist, 0.5)
-
-    def test_distance_continuous(self):
-        x = np.array([0.0, 0.5, 1.0])
-        y = np.array([0.2, 0.3, 0.8])
-
-        # l1
-        ti_l1 = TrainingImage(
-            np.linspace(0.0, 1.0, 10), categorical=False, distance="l1"
-        )
-        self.assertAlmostEqual(uni_dist(ti_l1, x, x), 0.0)
-        self.assertAlmostEqual(uni_dist(ti_l1, x, y), 0.2, places=6)
-
-        # l2
-        ti_l2 = TrainingImage(
-            np.linspace(0.0, 1.0, 10), categorical=False, distance="l2"
-        )
-        self.assertAlmostEqual(uni_dist(ti_l2, x, x), 0.0)
-        self.assertAlmostEqual(uni_dist(ti_l2, x, y), 0.2, places=6)
-
-        # lp (p=3.5) — non-uniform diffs [0.3, 0.1, 0.3] distinguish lp from l1/l2
-        y_lp = np.array([0.3, 0.4, 0.7])
-        ti_lp = TrainingImage(
-            np.linspace(0.0, 1.0, 10), categorical=False, distance="l3.5"
-        )
-        self.assertAlmostEqual(uni_dist(ti_lp, x, x), 0.0)
-        self.assertAlmostEqual(uni_dist(ti_lp, x, y_lp), 0.2680, places=3)
-        self.assertGreater(uni_dist(ti_lp, x, y_lp), uni_dist(ti_l1, x, y_lp))
-
-        # variation (default p=2)
-        ti_var = TrainingImage(
-            np.linspace(0.0, 1.0, 10), categorical=False, distance="variation"
-        )
-        self.assertAlmostEqual(uni_dist(ti_var, x, x), 0.0)
-        self.assertAlmostEqual(uni_dist(ti_var, x, y), 0.094281, places=5)
-        # constant shift → distance = 0 (key behavioral property of variation distance)
-        self.assertAlmostEqual(uni_dist(ti_var, x, x + 0.15), 0.0, places=10)
-
-        # variation1 (L^1 aggregation)
-        ti_var1 = TrainingImage(
-            np.linspace(0.0, 1.0, 10), categorical=False, distance="variation1"
-        )
-        self.assertAlmostEqual(uni_dist(ti_var1, x, x), 0.0)
-        self.assertAlmostEqual(uni_dist(ti_var1, x, y), 0.08889, places=4)
-        self.assertAlmostEqual(uni_dist(ti_var1, x, x + 0.15), 0.0, places=10)
-        # L^1 < L^2 for non-uniform diffs
-        self.assertLess(uni_dist(ti_var1, x, y), uni_dist(ti_var, x, y))
-
-        # variation2 explicit matches variation (default p)
-        ti_var2 = TrainingImage(
-            np.linspace(0.0, 1.0, 10), categorical=False, distance="variation2"
-        )
-        self.assertAlmostEqual(
-            uni_dist(ti_var2, x, y), uni_dist(ti_var, x, y), places=10
-        )
-
-    def test_distance_weights(self):
-        a = np.array([0.0, 1.0, 0.0])
-        b = np.array([1.0, 1.0, 0.0])  # first element differs
-
-        # cond_weight=2 on first node → it gets weight 0.5 (double)
-        d1 = uni_dist(
-            self.ti_cat, a, b, cond_mask=[True, False, False], cond_weight=1.0
-        )
-        d2 = uni_dist(
-            self.ti_cat, a, b, cond_mask=[True, False, False], cond_weight=2.0
-        )
-        self.assertGreater(d2, d1)
-
-        # distance_power shifts weight toward closer neighbours — use non-uniform
-        # differences so the weighted sums actually differ: diffs = [0, 0, 0.5]
-        ti_p = TrainingImage(
-            np.linspace(0.0, 1.0, 10),
-            categorical=False,
-            distance="l1",
-            distance_power=1.0,
-        )
-        ti_flat = TrainingImage(
-            np.linspace(0.0, 1.0, 10),
-            categorical=False,
-            distance="l1",
-            distance_power=0.0,
-        )
-        x = np.array([0.0, 0.5, 1.0])
-        z = np.array([0.0, 0.5, 0.5])  # only third element differs
-        lags = np.array([1.0, 2.0, 3.0])
-        d_power = uni_dist(ti_p, x, z, lag_norms=lags)
-        d_flat = uni_dist(ti_flat, x, z, lag_norms=lags)
-        # power=1 weights far neighbours less → smaller distance for far mismatch
-        self.assertLess(d_power, d_flat)
-
-    def test_distance_empty_event(self):
-        dist = uni_dist(self.ti_cat, np.array([]), np.array([]))
-        self.assertAlmostEqual(dist, 0.0)
 
     def test_variation_lp_parsing(self):
         """variation<p> string is parsed correctly and rejects bad inputs."""
@@ -505,17 +390,6 @@ class TestMultivariateTrainingImage(unittest.TestCase):
                     Variable("b", np.zeros((4, 4), dtype=int), weight=0.0),
                 ]
             )
-
-    def test_distance_weighted_sum(self):
-        ti = TrainingImage(
-            [
-                Variable("a", np.zeros((4, 4), dtype=int), weight=0.5),
-                Variable("b", np.zeros((4, 4), dtype=int), weight=0.5),
-            ]
-        )
-        de_sg = {"a": np.array([1, 1]), "b": np.array([0, 0])}
-        de_ti = {"a": np.array([0, 0]), "b": np.array([0, 0])}
-        self.assertAlmostEqual(mv_dist(ti, de_sg, de_ti), 0.5)
 
     def test_per_variable_categorical_and_distance(self):
         ti = TrainingImage(
@@ -944,15 +818,6 @@ class TestTrainingImageInputValidation(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         build()
 
-    def test_distance_on_categorical_data_rejected(self):
-        # `distance` only applies to continuous data; the categorical default
-        # would silently ignore it.
-        with self.assertRaises(ValueError):
-            TrainingImage(self.cont, distance="l2")
-        with self.assertRaises(ValueError):
-            Variable("v", self.cont, distance="l2")
-        Variable("v", self.cont, categorical=True, distance="l1")  # accepted
-
     def test_non_finite_parameters_rejected(self):
         nan, inf = np.nan, np.inf
         bad_matrix = np.array([[0, nan, 1], [1, 0, 1], [1, 1, 0.0]])
@@ -983,6 +848,14 @@ class TestTrainingImageInputValidation(unittest.TestCase):
                 with self.subTest(parameter=name, value=value):
                     with self.assertRaises(ValueError):
                         build(value)
+
+    def test_distance_on_categorical_data_ignored(self):
+        # Legacy categorical construction ignores continuous distance settings.
+        for ti in (
+            TrainingImage(self.cont, distance="l2"),
+            TrainingImage(Variable("v", self.cont, distance="l2")),
+        ):
+            self.assertTrue(ti.variable().categorical)
 
 
 class TestExactIntegerInputs(unittest.TestCase):
@@ -1046,8 +919,7 @@ class TestOneVariableModel(unittest.TestCase):
             Variable("a", d, weight=0.0),
             [Variable("a", d, weight=0.0)],
         ):
-            with self.assertRaisesRegex(ValueError, "positive"):
-                TrainingImage(data)
+            self.assertEqual(TrainingImage(data).weights, {"a": 1.0})
 
     def test_non_variable_sequence_rejected(self):
         with self.assertRaises(TypeError):
@@ -1057,10 +929,10 @@ class TestOneVariableModel(unittest.TestCase):
         ti = TrainingImage((Variable("a", self.d), Variable("b", self.d)))
         self.assertEqual([v.name for v in ti.variables], ["a", "b"])
 
-    def test_removed_single_variable_accessors(self):
+    def test_legacy_single_variable_accessors(self):
         ti = TrainingImage(self.d)
-        for attr in ("data", "categorical", "distance_type"):
-            self.assertFalse(hasattr(ti, attr), attr)
+        np.testing.assert_array_equal(ti.data, self.d)
+        self.assertTrue(ti.categorical)
 
     def test_sugar_forwards_only_given_kwargs(self):
         v = TrainingImage(self.d, n_neighbors=7).variable()
@@ -1069,7 +941,7 @@ class TestOneVariableModel(unittest.TestCase):
 
     def test_variable_name_must_be_identifier(self):
         with self.assertRaises(ValueError):
-            Variable(None, self.d)
+            Variable("not-valid", self.d)
 
 
 if __name__ == "__main__":

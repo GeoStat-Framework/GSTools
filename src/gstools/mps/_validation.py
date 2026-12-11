@@ -35,28 +35,41 @@ def exact_count(value, *, minimum, context):
     return result
 
 
-def check_float64_integers(values, categorical, context):
-    """Raise ``ValueError`` for integer values that change under float64 conversion."""
-    if isinstance(values, np.ndarray):
-        array = values
-        if not np.issubdtype(array.dtype, np.integer) or not array.size:
-            return
+def _validate_real_data(values, categorical, context):
+    """Require real numeric arrays with values representable in float64.
+
+    Python integers make the comparison safe at signed/unsigned endpoints.
+    Exactly representable large powers of two remain supported. This checks
+    representation, not whether a value is a valid penalty matrix index.
+    """
+    array = np.asarray(values)
+    if array.dtype.kind not in "biuf":
+        raise ValueError(
+            f"{context}: expected real numeric data, got dtype {array.dtype}."
+        )
+    if array.dtype.kind == "f" and array.dtype.itemsize > 8:
+        with np.errstate(over="ignore", under="ignore"):
+            finite = array[np.isfinite(array)]
+            if np.any(finite != finite.astype(np.float64).astype(array.dtype)):
+                raise ValueError(
+                    f"{context}: values must be exactly representable in float64."
+                )
+    if array.dtype.kind in "iu" and array.size:
         if int(array.min()) >= -(2**53) and int(array.max()) <= 2**53:
             return
-        integers = (int(v) for v in np.unique(array))
-    else:  # Python ints would be rounded by np.asarray, so check them as given
-        flat = np.asarray(values, dtype=object).ravel()
+        integers = np.unique(array)
+    elif not isinstance(values, np.ndarray):
+        # Mixed Python integers and floats can lose bits during np.asarray.
         integers = (
-            int(v)
-            for v in flat
-            if isinstance(v, numbers.Integral) and not isinstance(v, bool)
+            v
+            for v in np.asarray(values, dtype=object).flat
+            if isinstance(v, numbers.Integral) and abs(int(v)) > 2**53
         )
-    for integer in integers:
-        try:
-            exact = int(float(integer)) == integer
-        except OverflowError:
-            exact = False
-        if not exact:
+    else:
+        return
+    for value in integers:
+        integer = int(value)
+        if int(float(integer)) != integer:
             remedy = (
                 "recode categorical labels to small integer codes"
                 if categorical

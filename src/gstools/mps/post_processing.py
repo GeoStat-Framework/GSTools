@@ -116,7 +116,7 @@ def _overrides_repr(overrides):
 
 
 class PostProcessing:
-    """Post-processing passes of Direct Sampling (Meerschman2013 §4).
+    """Post-processing passes of Direct Sampling [Meerschman2013]_.
 
     After the main pass, each post-processing pass re-simulates every
     non-conditioning node against a fully informed neighbourhood, with the
@@ -187,6 +187,10 @@ class PostProcessing:
     def __init__(
         self, passes, *, factor=1.0, path=None, overrides=None, mask=None
     ):
+        if isinstance(passes, (bool, np.bool_)):
+            raise ValueError(
+                "PostProcessing: passes must be an integer, not a bool"
+            )
         self._passes = exact_count(
             passes, minimum=1, context="PostProcessing: passes"
         )

@@ -43,7 +43,7 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "gstools_core>=1.3.0",
+    "gstools_core>=1.4.0",
     "emcee>=3.0.0",
     "hankel>=1.0.0",
     "meshio>=5.1.0",
@@ -65,7 +65,7 @@ doc = [
     "sphinxcontrib-youtube>=1.1",
 ]
 plotting = ["matplotlib>=3.7", "pyvista>=0.40"]
-rust = ["gstools_core>=1.3.0"]
+rust = ["gstools_core>=1.4.0"]
 benchmark = ["asv"]
 test = ["pytest-cov>=3"]
 lint = ["ruff"]

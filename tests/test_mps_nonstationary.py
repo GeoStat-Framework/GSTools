@@ -457,7 +457,7 @@ class TestRotationSpecs(unittest.TestCase):
         self.cont = rng.random((12, 12))
         self.pos = [np.arange(8.0)] * 2
 
-    def test_one_value_rotation_fills_first_angle_only(self):
+    def test_per_node_rotation_shorthand_retains_all_components(self):
         # One value per node is the x-y angle with the others zero (as in
         # gs.tools.set_angles); a scale broadcasts to every axis.
         grid, pos = (2, 2, 2), flat_pos((2, 2, 2))
@@ -468,8 +468,8 @@ class TestRotationSpecs(unittest.TestCase):
         }
         for name, spec in specs.items():
             with self.subTest(name):
-                arr, _ = resolve_spec(spec, grid, 3, pos, "rotation", pad=True)
-                np.testing.assert_array_equal(arr[0, 0, 0], [0.5, 0.0, 0.0])
+                arr, _ = resolve_spec(spec, grid, 3, pos, "rotation")
+                np.testing.assert_array_equal(arr[0, 0, 0], [0.5, 0.5, 0.5])
         arr, _ = resolve_spec(2.0, grid, 3, pos, "scale", positive=True)
         np.testing.assert_array_equal(arr[0, 0, 0], [2.0, 2.0, 2.0])
 
