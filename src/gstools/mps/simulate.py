@@ -189,9 +189,12 @@ def _condition_arrays(conditions, dim):
     """
     if not isinstance(conditions, dict):
         return conditions
-    idx = np.array(list(conditions), dtype=np.intp).reshape(
-        len(conditions), dim
-    )
+    idx = np.array(list(conditions))
+    if idx.dtype.kind not in "iu":
+        raise ValueError(
+            "ds_simulate: condition node indices must be integers"
+        )
+    idx = idx.astype(np.intp).reshape(len(conditions), dim)
     values = {}
     for k, vd in enumerate(conditions.values()):
         for v, val in vd.items():

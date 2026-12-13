@@ -13,6 +13,7 @@ from gstools.mps import (
     Variable,
 )
 from gstools.mps._validation import _validate_real_data, exact_count
+from gstools.mps.simulate import ds_simulate
 from gstools.mps.training_image import _data_range, _validate_n_neighbors
 
 
@@ -271,6 +272,19 @@ class TestInputValidation(unittest.TestCase):
         ds.set_condition([[0.0, 0.1], [0.0, 0.0]], [0.0, 0.0])
         with self.assertWarnsRegex(UserWarning, "collided"):
             ds([range(3)] * 2, seed=1)
+
+    def test_ds_simulate_rejects_fractional_condition_index(self):
+        rng = np.random.RandomState(0).random_sample
+        with self.assertRaisesRegex(ValueError, "must be integers"):
+            ds_simulate(
+                TrainingImage(np.zeros(9)),
+                (4,),
+                threshold=None,
+                scan_fraction=1.0,
+                rng_path=rng,
+                rng_nodes=rng,
+                conditions={(1.9,): {"field": 1.0}},
+            )
 
 
 class TestThresholdContract(unittest.TestCase):

@@ -238,7 +238,6 @@ prepares the random draws and the effective cleanup settings; the interface
 is private to GSTools.
 
 The native calls read their NumPy inputs without copying and write the
-simulated values into the grid's ``(variables, cells)`` field buffer. Other
-Python threads wait while a call runs, and no thread may modify those arrays
-until it returns. GSTools checks the MPS interface revision of the installed
+simulated values into the grid's ``(variables, cells)`` field buffer. No
+other thread may use those arrays until the call returns. GSTools checks the MPS interface revision of the installed
 Core when :mod:`gstools.mps` is imported.

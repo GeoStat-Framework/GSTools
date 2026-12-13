@@ -339,8 +339,8 @@ class MPSModel:
         If ``ti`` is not a :class:`TrainingImage`, ``post_processing`` is not
         a :class:`PostProcessing` or ``None``, or ``zones`` holds a non-:class:`Zone`.
     ValueError
-        If ``scan_fraction`` is outside (0, 1], ``threshold`` is not > 0,
-        ``scan_path`` is unknown, ``rotation`` is given for a
+        If ``scan_fraction`` is outside (0, 1], ``threshold`` is given and
+        not > 0, ``scan_path`` is unknown, ``rotation`` is given for a
         1-D TI or has non-finite values, ``scale`` is not finite and positive,
         a zone TI differs from the primary TI in dimension, variable names or
         categorical kind, or a post-processing override is invalid (unknown

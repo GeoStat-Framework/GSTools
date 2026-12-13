@@ -48,9 +48,9 @@ reservoir and aquifer analogs*, Scientific Data 2, 150033,
 The section-to-NPZ conversion was supplied, not independently reconstructed.
 
 For a downloaded script, retain the ``input/`` and ``output/`` directories beside
-it. The gallery ZIP includes these assets. Individual inputs are available as
-:download:`Herten NPZ <input/herten_s1_section.npz>` and
-:download:`data attribution <input/HERTEN-CC-BY-3.0.txt>`.
+it. The inputs are
+``examples/13_mps/input/herten_s1_section.npz`` and the data attribution
+``examples/13_mps/input/HERTEN-CC-BY-3.0.txt``.
 Local cell extents are plotted in metres, without georeferenced coordinates or
 an inferred geological name-to-code legend.
 """
