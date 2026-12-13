@@ -12,8 +12,9 @@ All notable changes to **GSTools** will be documented in this file.
     retrieval and parallel scheduling, and updates the fields in place
   - results are bit-identical for any thread count with fixed seeds, within
     a fixed build and dependency environment
-  - `num_threads=None` and `config.NUM_THREADS=None` use all available cores,
-    as in the other GSTools routines
+  - DS checks the call, instance and `config.NUM_THREADS` settings in order.
+    If all are unset, Core uses the current Rayon pool. Paths shorter than
+    512 visits run serially
   - DS uses the SeedSequence/MT19937 contract `ds-seedsequence-mt19937-v1`, so
     seeded DS realizations change; other RNG defaults are unchanged. At call
     time `seed=None` resets the master from entropy and an omitted or NaN seed

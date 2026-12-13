@@ -207,7 +207,7 @@ class DirectSampling(Field):
     Notes
     -----
     Thread resolution uses call-time ``num_threads``, then the instance
-    setting, then :any:`gstools.config.NUM_THREADS`. When all are unset,
+    setting, then ``gstools.config.NUM_THREADS``. When all are unset,
     GSTools-Core uses its default worker count (all available cores, or
     ``RAYON_NUM_THREADS``), as the other GSTools functions do.
     ``num_threads=0`` runs serially. Paths shorter than 512 nodes run serially. Within a fixed
@@ -534,7 +534,9 @@ class DirectSampling(Field):
         return super().post_field(field, name, process, save)
 
     def _conditions_to_grid(self, axes):
-        """Snap conditioning points to nearest grid nodes ([Mariethoz2010]_).
+        """Snap conditioning points to nearest grid nodes.
+
+        See :ref:`Mariethoz et al. (2010) <mps-mariethoz2010>`.
 
         Each point snaps to the nearest node along every axis (the lower index
         on ties). When two points snap to the same node, the conflict is

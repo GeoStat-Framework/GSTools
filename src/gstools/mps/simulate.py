@@ -194,6 +194,12 @@ def _condition_arrays(conditions, dim):
         raise ValueError(
             "ds_simulate: condition node indices must be integers"
         )
+    # Narrowing an unsigned index can turn it into a valid negative index.
+    limits = np.iinfo(np.intp)
+    if idx.size and (
+        int(idx.min()) < limits.min or int(idx.max()) > limits.max
+    ):
+        raise OverflowError("ds_simulate: condition node index exceeds intp")
     idx = idx.astype(np.intp).reshape(len(conditions), dim)
     values = {}
     for k, vd in enumerate(conditions.values()):
@@ -685,8 +691,9 @@ def ds_simulate(
     boundary : str, optional
         ``"strict"`` (default) or ``"partial"`` search-window strategy.
     num_threads : int or None, optional
-        Threads for the node-wise DAG. ``None`` -> ``config.NUM_THREADS``;
-        if that is also ``None``, Core uses its default (all available cores).
+        ``None`` falls back to ``config.NUM_THREADS``. If both are unset,
+        Core uses the current Rayon pool. Counts of 0 or 1 and paths shorter
+        than 512 visits select serial execution.
     rotation_map : numpy.ndarray or None, optional
         Canonical per-node rotation map, shape ``grid_shape +
         (no_of_angles(dim),)`` from :func:`gstools.mps.nonstationary.resolve_spec`.
@@ -769,8 +776,8 @@ def _simulate_model(
     """Simulate with a validated configuration and resolved grid settings.
 
     ``num_threads=None`` falls back to ``gstools.config.NUM_THREADS``. When
-    that is ``None`` too, Core uses all available cores, as the other GSTools
-    backend functions do. The value is read once, so all passes agree.
+    that is ``None`` too, Core uses the current Rayon pool. The setting is
+    read once for all passes.
     """
     if num_threads is None and config.NUM_THREADS is not None:
         num_threads = exact_count(

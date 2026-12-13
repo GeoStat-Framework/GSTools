@@ -276,7 +276,8 @@ class MPSModel:
         window). Must be in (0, 1]. Default: 1.0. Post-processing passes
         scan ``scan_fraction / factor`` (see :class:`PostProcessing`).
     threshold : :class:`float` or None, optional
-        Distance threshold for early acceptance [Mariethoz2010]_.
+        Distance threshold for early acceptance
+        (:ref:`Mariethoz et al. (2010) <mps-mariethoz2010>`).
         ``None`` → DSBC mode (no threshold; take the best candidate found
         in the scan). Otherwise must be > 0; a value above 1 warns, since
         distances are normally at most 1 and the first candidate scanned is
@@ -314,16 +315,21 @@ class MPSModel:
         in post-processing passes, from its overrides), so setting them on a
         zone TI has no effect.
     post_processing : :any:`PostProcessing` or None, optional
-        Post-processing passes [Meerschman2013]_ run after the main pass;
-        see :class:`PostProcessing` for the passes, effort factor, visit
-        order, per-variable overrides and node mask. [Meerschman2013]_
-        advises at least one pass for categorical simulations. ``None``
+        Post-processing passes run after the main pass. See
+        :class:`PostProcessing` for the effort factor, visit order,
+        per-variable overrides and node mask.
+        :ref:`Meerschman et al. (2013) <mps-meerschman2013>` recommend
+        at least one pass for categorical simulations. ``None``
         (default) disables post-processing. The overrides are checked
         against the TI when the model is built or changed.
     scan_path : :class:`str`, optional
-        TI window scan order per node. ``"sequential"``: contiguous walk from
-        a random start [Mariethoz2010]_. ``"random"``: the same number of
-        distinct cells in random order ([Juda2022]_, [Straubhaar2020]_), which removes the contiguous run's spatial bias when
+        TI window scan order per node. ``"sequential"`` visits contiguous
+        cells from a random start
+        (:ref:`Mariethoz et al. (2010) <mps-mariethoz2010>`).
+        ``"random"`` visits the same number of distinct cells in random order
+        (:ref:`Juda et al. (2022) <mps-juda2022>`,
+        :ref:`Straubhaar et al. (2020) <mps-straubhaar2020>`).
+        This removes the contiguous run's spatial bias when
         ``scan_fraction < 1``. In DSBC mode ties between equally good
         candidates go to the first one in scan order, which is uniformly
         random among them only for ``"random"``. Default: ``"sequential"``.

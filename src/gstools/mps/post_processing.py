@@ -116,11 +116,12 @@ def _overrides_repr(overrides):
 
 
 class PostProcessing:
-    """Post-processing passes of Direct Sampling [Meerschman2013]_.
+    """Post-processing passes of Direct Sampling.
 
     After the main pass, each post-processing pass re-simulates every
     non-conditioning node against a fully informed neighbourhood, with the
-    search effort divided by ``factor``, to remove simulation noise. Pass
+    search effort divided by ``factor``, to remove simulation noise
+    (:ref:`Meerschman et al. (2013) <mps-meerschman2013>`). Pass
     an instance as ``MPSModel(post_processing=...)``.
 
     Parameters

@@ -436,7 +436,10 @@ class Variable:
 
     @property
     def distance_power(self):
-        """:class:`float`: Spatial-decay exponent δ for node weighting [Mariethoz2010]_."""
+        """:class:`float`: Spatial-decay exponent δ for node weighting.
+
+        See :ref:`Mariethoz et al. (2010) <mps-mariethoz2010>`.
+        """
         return self._distance_power
 
     @property
@@ -536,7 +539,8 @@ class TrainingImage:
         for the required shape and category codes.
     distance_power : :class:`float`, optional
         Exponent δ for spatial-decay weighting of neighbours
-        [Mariethoz2010]_. Applied to **all** distance types.
+        (:ref:`Mariethoz et al. (2010) <mps-mariethoz2010>`).
+        Applied to **all** distance types.
         ``0.0`` → uniform weights (oracle-compatible default).
         ``1.0`` → closer neighbours weighted more heavily. Bare-array
         (univariate) sugar only — set it on each :class:`Variable` otherwise.

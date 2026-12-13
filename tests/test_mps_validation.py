@@ -273,6 +273,21 @@ class TestInputValidation(unittest.TestCase):
         with self.assertWarnsRegex(UserWarning, "collided"):
             ds([range(3)] * 2, seed=1)
 
+    def test_ds_simulate_rejects_condition_index_overflow(self):
+        rng = np.random.RandomState(0)
+        index = int(np.iinfo(np.uintp).max)
+        for key in (index, np.uintp(index)):
+            with self.subTest(key=key), self.assertRaises(OverflowError):
+                ds_simulate(
+                    TrainingImage(np.zeros(9)),
+                    (4,),
+                    threshold=None,
+                    scan_fraction=1.0,
+                    rng_path=rng,
+                    rng_nodes=rng,
+                    conditions={(key,): {"field": 9.0}},
+                )
+
     def test_ds_simulate_rejects_fractional_condition_index(self):
         rng = np.random.RandomState(0).random_sample
         with self.assertRaisesRegex(ValueError, "must be integers"):

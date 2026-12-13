@@ -237,7 +237,10 @@ images, grid, path, offsets, variable settings and search controls. GSTools
 prepares the random draws and the effective cleanup settings; the interface
 is private to GSTools.
 
-The native calls read their NumPy inputs without copying and write the
-simulated values into the grid's ``(variables, cells)`` field buffer. No
-other thread may use those arrays until the call returns. GSTools checks the MPS interface revision of the installed
-Core when :mod:`gstools.mps` is imported.
+The native calls borrow the training images, update the writable
+``(variables, cells)`` field buffer in place and return only diagnostics.
+No other thread may use any of the arrays until the call returns.
+Invalid inputs are rejected before any write. A nonfinite result during
+simulation or cleanup raises an error and may leave a partial update.
+GSTools checks the installed Core's MPS interface revision when
+:mod:`gstools.mps` is imported.

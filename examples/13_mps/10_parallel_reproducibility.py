@@ -16,9 +16,10 @@ run it with more threads and still get exactly the field you validated. This
 page demonstrates this on the bundled Strebelle channel TI with a bit-for-bit
 equality check across 1, 2, and 4 threads.
 
-Thread resolution uses the call-time ``num_threads`` (used here), then
-``gs.config.NUM_THREADS``; if neither is set, GSTools-Core uses all
-available cores.
+Direct Sampling checks ``num_threads`` on the call, then on the instance,
+then ``gs.config.NUM_THREADS``. If all are unset, GSTools-Core uses the
+current Rayon pool. Set ``RAYON_NUM_THREADS`` before starting Python to
+control the default pool size. Paths shorter than 512 visits run serially.
 
 .. note::
 
