@@ -127,9 +127,10 @@ class PostProcessing:
     Parameters
     ----------
     passes : :class:`int`
-        Number of passes, an integer of at least 1. Each pass re-visits essentially the whole grid and runs over the
-        same dependency graph as the main pass, so it honours ``num_threads``
-        and gives the same result for any thread count.
+        Number of passes, an integer of at least 1. Each pass re-visits
+        essentially the whole grid and runs over the same dependency graph as
+        the main pass, so it honours ``num_threads`` and gives the same result
+        for any thread count.
     factor : :class:`float`, optional
         Factor ``p_f > 0`` dividing ``scan_fraction`` and every
         ``n_neighbors`` during the passes; ``threshold`` is unaffected.

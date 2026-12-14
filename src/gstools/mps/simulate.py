@@ -709,6 +709,33 @@ def ds_simulate(
         Canonical per-node scale map, shape ``grid_shape + (dim,)`` from
         :func:`~gstools.mps.nonstationary.resolve_spec`. ``None`` → no dilation.
         All values must be positive.
+    scan_path : str, optional
+        TI window scan order per node, ``"sequential"`` (default) or
+        ``"random"``, as in :class:`MPSModel`.
+    zones : list of Zone or None, optional
+        Zonation regions, as in :class:`MPSModel`.
+    zone_selector : numpy.ndarray or None, optional
+        Integer array of shape ``sim_shape`` assigning each node to a domain
+        (``0`` = primary TI, ``i + 1`` = ``zones[i]``), as built by
+        :func:`gstools.mps.nonstationary.build_zone_selector`. Without it,
+        every node uses the primary TI, even if ``zones`` is given.
+    post_processing : int, optional
+        Number of cleanup passes after the main pass; ``0`` (default) turns
+        cleanup off.
+    post_processing_factor : float, optional
+        Factor dividing ``scan_fraction`` and every ``n_neighbors`` in the
+        cleanup passes. Default: 1.0.
+    post_processing_path : str, array-like or None, optional
+        Visit order of the cleanup passes, as ``PostProcessing(path=...)``.
+    post_processing_overrides : dict or None, optional
+        Search settings used only in the cleanup passes, as
+        ``{variable name: {field: value}}``. Same format and allowed fields
+        as ``PostProcessing(overrides=...)``; unset fields inherit the
+        variable's own value.
+    post_processing_mask : numpy.ndarray of bool or None, optional
+        Nodes the cleanup passes may re-simulate, as
+        ``PostProcessing(mask=...)``.
+
     Returns
     -------
     dict

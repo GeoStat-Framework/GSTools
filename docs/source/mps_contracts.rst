@@ -1,21 +1,49 @@
 .. _mps-contracts:
 
 Direct Sampling controls and reproducibility
-=================================================
+============================================
 
-Direct Sampling (DS) runs in the GSTools-Core Rust engine. Its classes live
-in :mod:`gstools.mps`: ``gs.mps.TrainingImage``, ``gs.mps.Zone``,
-``gs.mps.MPSModel`` and ``gs.mps.DirectSampling``. A package version alone does
-not identify a development wheel, so record both repository revisions and the
-wheel hash when comparing development builds.
+This page describes the Direct Sampling (DS) controls of :mod:`gstools.mps`:
+candidate selection, search geometry, cleanup, active domains, random streams
+and threads.
+
+Candidate selection
+-------------------
+
+``threshold=None`` is the default best-candidate (DSBC) mode, in which DS
+returns the lowest-distance candidate examined within the scan budget. The
+search stops early at a zero distance, which neither requires an exact match
+nor implies a full search of the training image (TI). Ties keep the first
+minimum encountered.
+
+With a finite positive threshold, DS accepts the first candidate with a distance
+**strictly below** the threshold, or else the best candidate examined. Zero,
+negative and nonfinite thresholds are rejected. For distances bounded by one, a
+threshold above one accepts the first candidate, whereas Lp distances can exceed
+one when conditioning lies outside the TI value range. Hard conditioning is
+preserved at every threshold.
+
+The scan budget per node is
+``max(1, min(window_size, floor(scan_fraction * TI_size)))``, where the TI is
+the zone TI at a zoned node, and cleanup divides ``scan_fraction`` by
+``PostProcessing.factor``. If a node has no neighbors or no selectable
+candidate, DS draws a random TI cell, which is finite in all variables.
+
+The ordering controls are independent:
+
+* ``path`` sets the visit order on the simulation grid.
+* ``scan_path`` sets the candidate order within the TI at each node.
+  Sequential scanning wraps raster order from a random start, whereas random
+  scanning samples distinct positions without replacement.
+* ``PostProcessing.path`` sets the visit order of the cleanup passes.
 
 Large grids
 -----------
 
-Large structured grids require a finite search radius when the unbounded
-lag table would exceed five million entries. Set the radius for each variable
-in the main and cleanup configurations. This example simulates a 100 × 100 ×
-100 grid with one-cell search radius in index units::
+On large grids, an unbounded search radius raises an error once the table of
+neighbor offsets exceeds five million entries. Thus, a finite ``max_radius`` has
+to be set for each variable, in the main and in the cleanup configuration. This
+simulates a 100 × 100 × 100 grid with a one-cell search radius::
 
     import numpy as np
     import gstools as gs
@@ -24,223 +52,111 @@ in the main and cleanup configurations. This example simulates a 100 × 100 ×
     ds = gs.mps.DirectSampling(gs.mps.MPSModel(image, scan_fraction=0.1), seed=42)
     field = ds([np.arange(100)] * 3, num_threads=4, store=False)
 
-Candidate selection
--------------------
-
-``threshold=None`` is the default best-candidate (DSBC) mode. Python maps
-``None`` to the native value ``0.0``. DS returns the lowest-distance selectable
-candidate examined within the scan budget; it can stop at an exact zero
-distance because no smaller nonnegative distance exists. This does not
-require an exact match and does not imply a full-TI search. Ties retain the first
-minimum encountered.
-
-For a finite positive threshold, the first selectable candidate with distance
-**strictly below** the threshold is accepted. If none qualifies, DS uses the
-best visited candidate. Zero, negative, and nonfinite thresholds are rejected. Values
-above one accept the first selectable match for distances bounded by one. Lp
-distances can exceed one when conditioning lies outside the training-image
-range. The raw DS field preserves hard conditioning at every threshold.
-
-For a nonempty valid candidate window, the budget is
-``max(1, min(window_size, floor(scan_fraction * selected_TI_size)))``. The
-selected TI is the zone TI at a zoned node. Cleanup uses the effective scan
-fraction after division by ``PostProcessing.factor``. The optimum is over the
-examined selectable candidates, not all TI locations. Empty events and searches
-without selectable candidates use the engine's unconditional fallback; these
-are distinct from malformed native input, which raises a validation error.
-With missing TI values, fallback draws from centers finite in all variables.
-
-The controls address different orders and budgets:
-
-* ``path`` sets the simulation-grid visit order.
-* ``scan_path`` sets the TI candidate order at each node. Sequential scanning
-  wraps raster order from a node-local random start; random scanning samples
-  distinct positions without replacement.
-* ``PostProcessing.path`` sets the cleanup revisit order.
-* ``scan_fraction`` sets the candidate budget relative to TI size, capped by
-  the valid window.
-* ``threshold`` sets approximate-match early acceptance.
-
 Coordinates and transformations
 -------------------------------
 
-Neighborhood offsets and ``max_radius`` use **grid-index units**. Physical axes
-are used for coordinates, conditioning-point snapping, and coordinate-dependent
-callables. Unequal axis spacing and nonuniform axes do not turn the neighbor
-search into a physical-distance search. Use finite axes and account explicitly
-for index-space geometry when choosing radii and transformations.
+Neighbor offsets and ``max_radius`` are given in **grid-index units**, and axes
+have to be finite. Physical coordinates are only used for conditioning-point
+snapping and coordinate callables, so unequal or nonuniform axis spacing does
+not turn the neighbor search into a physical-distance search.
 
-Rotation angles are in **radians**, in GSTools angle ordering. Scale factors
-are positive and dimensionless, one per axis. They transform simulation-grid
-lags into TI lags; they do not rotate or resample the TI data. The inverse map
-is ``M = diag(1 / scale) @ matrix_derotate(dim, angles)``; row-vector lags use
-``lags_ti = lags_sg @ M.T`` before integer-grid rounding. For example, in 2D,
-``rotation=np.pi/2`` with ``scale=[2, 1]`` applies a quarter-turn and a factor-two
-stretch of simulated structures along the first local axis relative to the TI.
-Exact identity settings preserve the untransformed path. As in the rest of
-GSTools, a single angle, whether a scalar or one value per node from an array
-or callable, is the first angle and the others are zero. Pass all three
-components in 3D to set the other angles.
+Rotation angles are given in **radians** in GSTools angle ordering, and scale
+factors are positive and dimensionless, one per axis. Both transform
+simulation-grid offsets into TI offsets and leave the TI data unchanged. In 2D,
+``rotation=np.pi/2`` with ``scale=[2, 1]`` applies a quarter turn and stretches
+simulated structures by a factor of two along the first local axis, relative to
+the TI. As in the rest of GSTools, a single angle, scalar or one value per node,
+sets the first angle and leaves the others at zero, so in 3D all three have to
+be passed.
 
 Distances and penalties
 -----------------------
 
-Variation distance compares deviations from local event means. Both means use
-the same finite comparison support. For each supported pair, the centered
-residual is divided by ``2*d_max``; the weighted Lp aggregate is clipped at one.
-Masked comparisons renormalize weights on their valid support. The pasted
-center is shifted by the difference of the event means on that same support.
-Simulated values can therefore lie outside the original TI range. Requested
-variation neighborhoods need at least two points, but the realized common
-support can be smaller.
+The variation distance compares deviations from local event means over the
+finite values common to both events. Weights are renormalized on this support,
+and the pasted value is shifted by the difference of the two means, so simulated
+values can lie outside the TI range. Although a variation event requests at
+least two neighbors, the common support can be smaller. Thresholds depend on
+this normalization and do not carry over to other metrics.
 
-Thresholds apply to this implemented normalization. Dividing a centered
-residual by ``2*d_max`` rather than ``d_max`` reduces its distance and makes a
-fixed positive threshold easier to satisfy before clipping. Thresholds are not
-automatically transferable between those normalizations or between variation
-and absolute-value metrics.
-
-For categorical variables, a penalty matrix replaces plain mismatch costs with
-``T[simulation_category, TI_category]``. Asymmetric costs are supported, the
-diagonal is zero, and off-diagonal entries lie in ``(0, 1]``. These costs compare
-corresponding event values. They do not prohibit adjacent facies pairs or
-directly impose a pairwise transition energy on the simulated grid. Spatial
-transition statistics can change indirectly and should be measured over an
+For categorical variables, a penalty matrix replaces the plain mismatch cost by
+``T[simulation_category, TI_category]``, with a zero diagonal, off-diagonal
+entries in ``(0, 1]`` and asymmetry allowed. These costs only compare event
+values and neither forbid neighboring facies pairs nor impose a transition
+energy on the simulated grid, so transition statistics should be checked over an
 ensemble.
 
 Cleanup and zones
-------------------
+-----------------
 
-**PostProcessing** groups the number of passes, search effort, revisit order,
-sparse variable overrides, and the cleanup mask. For example, for a training
-image with a named variable "facies"::
+``PostProcessing`` groups the number of passes, search effort, visit order,
+variable overrides and a cleanup mask. For a training image with a variable
+named ``"facies"``::
 
     cleanup = gs.mps.PostProcessing(2, factor=2, path="same",
                                    overrides={"facies": {"n_neighbors": 12}})
     model = gs.mps.MPSModel(ti, post_processing=cleanup)
 
-The effective neighbor count is max(1, round(n / factor)) with ties rounded
-to even. Variation metrics require at least two requested neighbors. The
-factor also divides the scan fraction, with the candidate budget capped by
-the window. Cleanup revisits active nodes, restricted by its own optional
-grid-shaped mask. Partially conditioned components remain fixed. Each pass
-uses values updated earlier in that pass.
+The cleanup neighbor count is ``max(1, round(n / factor))``, with ties rounded
+to even, and variation distances need at least two. Cleanup revisits the active
+nodes without hard conditioning, restricted by the optional cleanup mask, and
+each pass sees the values updated earlier in the same pass.
 
-For continuous variables, the separate call-time option ``post_process=False`` disables
-the Field mean/normalizer/trend pipeline for access to raw values. Categorical
-variables retain their labels. A one-variable call returns one array. Multiple
-variables are returned as a tuple in training-image declaration order. By
-default, multivariate calls store results under the variable names. Supply a
-list through ``store`` to use other names, or ``store=False`` to skip storage.
-A training image built from a bare array names its variable ``"field"``.
+A zone provides the TI data, shape and value range for its region, whereas the
+search settings always come from the primary configuration or its cleanup
+overrides. Neighbors can come from across zone boundaries, which does not
+guarantee a seamless boundary.
 
-Zones select TI data, shape, value ranges, and missingness by domain. Search
-settings come from the effective primary or cleanup configuration, not the
-zone TI's unused search settings. Events can include neighbors across zone
-boundaries; this permits interaction without guaranteeing a seamless boundary.
-For multivariate simulation, an unadjusted collocated vector copied without
-retained partial conditioning comes from one TI location. That property does
-not guarantee exact finite-realization marginal frequencies, connectivity, or
-multipoint distributions.
+For continuous variables, ``post_process=False`` at call time skips the mean,
+normalizer and trend of the field and returns raw values, whereas categorical
+variables keep their labels. One variable returns one array, several return a
+tuple in training-image declaration order, stored under the variable names by
+default. ``store`` takes other names, or ``False`` to skip storage. A training
+image built from a bare array names its variable ``"field"``.
+
+Active domains
+--------------
+
+``MPSModel(active_mask=mask)`` takes a boolean array with exactly the grid
+shape. Inactive cells are excluded from the simulation path, all neighbor events
+and the cleanup passes, and stay NaN in every output variable. Hard conditioning
+outside the mask is rejected. ``PostProcessing.mask`` only narrows the cleanup
+targets and does not replace the active mask.
+
+``None`` uses the full rectangular domain. An explicit path may contain inactive
+nodes, which are dropped, but has to cover every active node that needs
+simulation. The mask removes cells as contributors, not as connections, so two
+active cells across a hole are still neighbors within the search radius.
 
 Random streams and threads
 --------------------------
 
-DS uses the opt-in ``SeedSequence``/``MT19937`` contract
-``ds-seedsequence-mt19937-v1``. SeedSequences spawn child streams without
-compressing them to the former 16-bit seed space. This intentionally changes
-seeded DS realizations. Default seeding for other GSTools features is unchanged.
-NumPy spawning provides a very high probability of independent streams, not a
-proof that every finite output differs for every seed.
+DS draws its random numbers from ``SeedSequence``/``MT19937`` streams, whereas
+other GSTools features keep their seeding.
 
-Constructor ``seed=None`` or default NaN creates an entropy-seeded master.
-At call time, an omitted ``seed`` or NaN continues the master sequence; an
-integer resets it reproducibly; ``seed=None`` creates a fresh entropy-seeded
-master. Omitted, NaN, or None ``path_seed`` and ``node_seed`` derive their streams
-from the master; explicit integers select repeatable role streams independent
-of unrelated master changes. Equal explicit role seeds can initialize equal
-streams. A fixed path stream fixes path controls; changing node order can still
-change the final field even when the node stream is fixed.
+A constructor ``seed`` of ``None`` or NaN creates an entropy-seeded master
+stream. At call time, an omitted or NaN ``seed`` continues it, an integer resets
+it reproducibly, and ``None`` resets it from fresh entropy. Omitted, NaN or
+``None`` values of ``path_seed`` and ``node_seed`` derive their streams from the
+master stream, whereas explicit integers select repeatable streams independent
+of it, so equal seeds give equal streams. Fixing the path stream fixes only the
+visit order.
 
-Thread selection uses call-time ``num_threads``, then instance
-``num_threads``, then ``gstools.config.NUM_THREADS``. When all are unset,
-GSTools-Core uses its default worker count, normally all available cores
-(``RAYON_NUM_THREADS`` overrides it), as the other GSTools functions do.
-Paths shorter than 512 nodes run
-serially; larger dependency graphs may still offer little useful concurrency.
-Within a fixed supported build and dependency environment, identical seed
-controls and inputs are intended to produce identical fields at different DS
-thread counts. This does not promise bitwise identity across operating systems,
-compiler/dependency versions, or algorithm releases. Record NumPy, source
-revisions, stream contract, controls, scan mode, and effective threads with
-reproducibility results.
-
-Scientific checks
-------------------
-
-A plausible plot or passing deterministic tests does not establish ensemble
-quality. Validate the statistics needed for the application, for example
-facies proportions, face-connected connectivity, spatial correlations, and
-cross-variable distributions. Use realizations as the independent units for
-Monte Carlo uncertainty, rather than treating spatially dependent pixels as
-independent samples. Variation with shifted conditioning needs centered or
-detrended targets, rather than raw TI marginals alone. Example contact counts
-and cleanup effects describe their particular realizations.
+The number of threads is taken from the call-time ``num_threads``, then the
+instance ``num_threads``, then ``gstools.config.NUM_THREADS``. If all are unset,
+GSTools-Core uses all available cores, as other GSTools functions do, and counts
+of 0 or 1 run serially. Bitwise identity does not hold across operating systems,
+library versions or algorithm releases, but within a fixed GSTools-Core build,
+fixed seeds and inputs give identical fields for any number of threads.
 
 Numeric input limits
----------------------
+--------------------
 
-The DS engine stores values as float64. Integer-typed inputs are checked for
-exact float64 representability before packing. Integers in ``[-2**53, 2**53]``
-are representable; some larger values, such as powers of two, are also exact.
-Other large labels or values raise an actionable error: recode categorical
-labels to small integers, or center/rescale continuous data before conversion.
-For example, ``2**60`` is exact but ``2**60 + 3`` is not. This check cannot
-recover distinctions already lost in an input converted to floating point.
+DS stores values as float64. Integers in ``[-2**53, 2**53]`` are always exact,
+as are some larger ones such as powers of two, so ``2**60`` is accepted and
+``2**60 + 3`` is rejected. Such labels should be recoded to small integers, and
+such continuous values centered and rescaled.
 
-Counts are checked without converting integers through float. Neighbor counts
-must be positive. ``PostProcessing.passes`` accepts positive integral values
-and rejects booleans. Use ``post_processing=None`` to disable cleanup.
-Positive radii below one remain supported in grid-index units. Explicit
-``num_threads=0`` selects serial execution.
-
-
-Active simulation domains
--------------------------
-
-``MPSModel(active_mask=mask)`` accepts a boolean array with exactly the grid
-shape. True cells are active. False cells are excluded from the main simulation
-path, all neighbor events and cleanup paths/dependency graphs, and remain NaN
-in every output variable. They are not filled and subsequently erased. Hard
-conditions outside the active mask are rejected before control RNG streams are
-acquired. ``PostProcessing.mask`` narrows cleanup targets only; it does not
-replace an active simulation mask. Zone TIs and partial multivariate conditions
-use the same active domain.
-
-``None`` preserves the full rectangular domain. An all-True mask is tested to
-match ``None`` exactly within a fixed build; an all-False mask yields NaN output.
-An explicit path may contain inactive extras (which are dropped) but must cover
-every unknown active node. The mask excludes contributors, not geometric lines
-between nodes: two active cells across a hole may remain neighbors if within
-radius. Disconnected components farther apart than the search radius do not
-exchange event values. Grid-index distance and transformed-coordinate units
-remain unchanged.
-
-When benchmarking, report the active mask and active cell count so readers
-can identify the workload.
-
-Native interface
-----------------
-
-The native simulation and cleanup calls accept six named groups: training
-images, grid, path, offsets, variable settings and search controls. GSTools
-prepares the random draws and the effective cleanup settings; the interface
-is private to GSTools.
-
-The native calls borrow the training images, update the writable
-``(variables, cells)`` field buffer in place and return only diagnostics.
-No other thread may use any of the arrays until the call returns.
-Invalid inputs are rejected before any write. A nonfinite result during
-simulation or cleanup raises an error and may leave a partial update.
-GSTools checks the installed Core's MPS interface revision when
-:mod:`gstools.mps` is imported.
+Counts have to be non-boolean integers, and neighbor counts positive.
+``PostProcessing.passes`` has to be at least one, and ``post_processing=None``
+disables cleanup. Radii below one are valid, in grid-index units.
