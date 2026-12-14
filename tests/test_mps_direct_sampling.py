@@ -1937,7 +1937,7 @@ class TestExactCountsAndIntegers(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be an integer"):
             self.ds([np.arange(4.0)] * 2, num_threads=2.5)
 
-    def test_zero_num_threads_requests_serial(self):
+    def test_zero_num_threads_matches_serial(self):
         axes = [np.arange(24.0)] * 2
         np.testing.assert_array_equal(
             self.ds(axes, seed=7, num_threads=0, store=False),

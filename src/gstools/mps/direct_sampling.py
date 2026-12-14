@@ -200,7 +200,8 @@ class DirectSampling(Field):
     setting, then ``gstools.config.NUM_THREADS``. When all are unset,
     GSTools-Core uses its default worker count (all available cores, or
     ``RAYON_NUM_THREADS``), as the other GSTools functions do.
-    ``num_threads=0`` runs serially. Paths shorter than 512 nodes run serially. Within a fixed
+    ``num_threads=0`` also selects this default count, and ``num_threads=1``
+    runs serially. Paths shorter than 512 nodes run serially. Within a fixed
     supported build and dependency environment, fixed inputs and seed controls
     are intended to give identical results across DS thread counts. This does
     not promise bitwise identity across platforms or algorithm releases.

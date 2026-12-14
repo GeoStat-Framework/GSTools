@@ -699,8 +699,8 @@ def ds_simulate(
         ``"strict"`` (default) or ``"partial"`` search-window strategy.
     num_threads : int or None, optional
         ``None`` falls back to ``config.NUM_THREADS``. If both are unset,
-        Core uses the current Rayon pool. Counts of 0 or 1 and paths shorter
-        than 512 visits select serial execution.
+        Core uses the current Rayon pool, as it does for a count of 0. A
+        count of 1 and paths shorter than 512 visits select serial execution.
     rotation_map : numpy.ndarray or None, optional
         Canonical per-node rotation map, shape ``grid_shape +
         (no_of_angles(dim),)`` from :func:`gstools.mps.nonstationary.resolve_spec`.

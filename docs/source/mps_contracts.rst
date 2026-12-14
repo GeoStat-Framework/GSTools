@@ -144,8 +144,8 @@ visit order.
 
 The number of threads is taken from the call-time ``num_threads``, then the
 instance ``num_threads``, then ``gstools.config.NUM_THREADS``. If all are unset,
-GSTools-Core uses all available cores, as other GSTools functions do, and counts
-of 0 or 1 run serially. Bitwise identity does not hold across operating systems,
+GSTools-Core uses all available cores, as other GSTools functions do. A count of
+0 also selects this default, and a count of 1 runs serially. Bitwise identity does not hold across operating systems,
 library versions or algorithm releases, but within a fixed GSTools-Core build,
 fixed seeds and inputs give identical fields for any number of threads.
 
