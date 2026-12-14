@@ -18,7 +18,6 @@ __all__ = []
 _CORE_MODELS = {
     "Gaussian": CovModelGSC.gaussian,
     "Exponential": CovModelGSC.exponential,
-    "Matern": CovModelGSC.matern,
     "Spherical": CovModelGSC.spherical,
 }
 
@@ -28,7 +27,7 @@ def _cov_model_to_core(model):
     Convert a :any:`gstools.CovModel` to the GSTools-Core ``CovModel``.
 
     Only ``var``, ``len_rescaled`` (the length scale divided by the
-    rescale factor) and ``nugget`` (and, for Matern, ``nu``) are passed.
+    rescale factor) and ``nugget`` are passed.
     """
     if model.name not in _CORE_MODELS:
         raise NotImplementedError(
@@ -36,14 +35,11 @@ def _cov_model_to_core(model):
             f"'{model.name}' covariance model; supported: "
             f"{tuple(_CORE_MODELS)}."
         )
-    kwargs = {
-        "var": model.var,
-        "len_rescaled": model.len_rescaled,
-        "nugget": model.nugget,
-    }
-    if model.name == "Matern":
-        kwargs["nu"] = model.nu
-    return _CORE_MODELS[model.name](**kwargs)
+    return _CORE_MODELS[model.name](
+        var=model.var,
+        len_rescaled=model.len_rescaled,
+        nugget=model.nugget,
+    )
 
 
 def _calc_field_krige_local(

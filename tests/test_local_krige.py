@@ -451,7 +451,7 @@ class TestLocalKrige(unittest.TestCase):
     def test_rescale(self):
         # a custom rescale factor of the model has to be respected
         pos = (self.x, self.y[:11])
-        for Model in [gs.Gaussian, gs.Exponential, gs.Matern, gs.Spherical]:
+        for Model in [gs.Gaussian, gs.Exponential, gs.Spherical]:
             for rescale in [None, 0.4, 3.0]:
                 for exact in [False, True]:
                     model = Model(

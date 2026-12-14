@@ -26,7 +26,7 @@ All notable changes to **GSTools** will be documented in this file.
 - add local kriging and kriging of multiple fields at once [#421](https://github.com/GeoStat-Framework/GSTools/pull/421)
   - new keyword `local_radius` for `Krige`, `Simple`, `Ordinary`, `Universal`, `ExtDrift` and `Detrended`:
     only the conditioning points within this radius (isotropic distance of the model) are used for each target point
-  - computed by the Rust backend (GSTools-Core 1.4), which supports the `Gaussian`, `Exponential`, `Matern` and `Spherical` models
+  - computed by the Rust backend (GSTools-Core 1.4), which supports the `Gaussian`, `Exponential` and `Spherical` models
   - `cond_val` can be 2D with shape `(field_no, cond_no)` to krige multiple fields with the same conditioning positions at once;
     nan marks a missing value in one field only, and the kriging weights are reused for all fields with the same neighbors
   - new keywords for calling a local kriging instance: `min_neighbors` (fewer neighbors result in nan),
