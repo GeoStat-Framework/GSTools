@@ -305,8 +305,9 @@ class Krige(Field):
         stats : :class:`dict`, optional
             Statistics of the local kriging (if return_stats is True):
             number of solved systems (``n_solves``), reused weights
-            (``n_hits_last``, ``n_hits_hash``), values without enough
-            neighbors (``n_skipped``), values without drift terms
+            (``n_hits_last``, ``n_hits_hash``), values set to nan because of
+            too few neighbors or an unknown drift at the target point
+            (``n_skipped``), values without drift terms
             (``n_without_drift``) and the most neighbor patterns of one
             target point (``max_masks_per_target``).
         """
