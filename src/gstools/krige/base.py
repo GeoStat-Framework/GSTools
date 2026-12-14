@@ -536,6 +536,24 @@ class Krige(Field):
             res[self.int_drift_no :] = ext_drift
         return res
 
+    def _pre_cond_err(self, cond_err, cond_no):
+        """Check and format the measurement errors for cond_no conditions."""
+        if isinstance(cond_err, str) and cond_err == "nugget":
+            return cond_err
+        if self.exact:
+            raise ValueError(
+                "krige.cond_err: measurement errors can't be given, "
+                "when interpolator should be exact."
+            )
+        cond_err = np.asarray(cond_err, dtype=np.double).reshape(-1)
+        if cond_err.size == 1:
+            return cond_err.item()
+        if cond_err.size != cond_no:
+            raise ValueError(
+                "krige.cond_err: wrong number of measurement errors."
+            )
+        return cond_err
+
     def _pre_ext_drift(self, pnt_cnt, ext_drift=None, set_cond=False):
         """
         Preprocessor for external drifts.
@@ -657,7 +675,7 @@ class Krige(Field):
 
         This method could also be used to update the kriging setup, when
         properties were changed. Then you can call it without arguments.
-        If an error is raised, the previous conditions are kept.
+        If the given arguments are wrong, the previous conditions are kept.
 
         Parameters
         ----------
@@ -693,34 +711,6 @@ class Krige(Field):
             standard bins provided by the :any:`standard_bins` routine.
             Default: False
         """
-        # everything set by _set_condition and _update_setup
-        names = ["_cond_pos", "_cond_val", "_cond_err", "_cond_ext_drift"]
-        names += ["_krige_pos", "_krige_mat", "_cond_drift"]
-        previous = {name: getattr(self, name) for name in names}
-        try:
-            self._set_condition(
-                cond_pos,
-                cond_val,
-                ext_drift,
-                cond_err,
-                fit_normalizer,
-                fit_variogram,
-            )
-        except BaseException:  # also if interrupted (Ctrl-C)
-            for name, value in previous.items():
-                setattr(self, name, value)
-            raise
-
-    def _set_condition(
-        self,
-        cond_pos,
-        cond_val,
-        ext_drift,
-        cond_err,
-        fit_normalizer,
-        fit_variogram,
-    ):
-        """Set the conditions, see :any:`Krige.set_condition`."""
         # only use existing external drift, if no new positions are given
         ext_drift = (
             self._cond_ext_drift
@@ -734,11 +724,16 @@ class Krige(Field):
         cond_err = "nugget" if cond_err is None else cond_err  # default
         if cond_pos is None or cond_val is None:
             raise ValueError("Krige.set_condition: missing cond_pos/cond_val.")
-        # correctly format cond_pos and cond_val
-        self._cond_pos, self._cond_val = set_condition(
+        # check everything first, so wrong arguments don't change anything
+        cond_pos, cond_val = set_condition(
             cond_pos, cond_val, self.dim, stacked=self.is_local
         )
-        if self.is_multi and (fit_normalizer or fit_variogram):
+        cond_no = len(cond_pos[0])
+        cond_err = self._pre_cond_err(cond_err, cond_no)
+        ext_drift = self._pre_ext_drift(cond_no, ext_drift, set_cond=True)
+        if not np.all(np.isfinite(cond_pos)):
+            raise ValueError("Krige: cond_pos has non-finite values.")
+        if cond_val.ndim == 2 and (fit_normalizer or fit_variogram):
             raise NotImplementedError(
                 "Krige: fit_normalizer and fit_variogram are not "
                 "implemented for multiple fields (2D cond_val)."
@@ -746,13 +741,9 @@ class Krige(Field):
         if fit_variogram and self.model.latlon and self.model.temporal:
             msg = "Krige: can't fit variogram for spatio-temporal latlon data."
             raise ValueError(msg)
-        # set the measurement errors
-        self.cond_err = cond_err
-        # set the external drift values
-        self._cond_ext_drift = self._pre_ext_drift(
-            self.cond_no, ext_drift, set_cond=True
-        )
-        # fit after all checks: this changes the given normalizer and model
+        # set the conditions
+        self._cond_pos, self._cond_val = cond_pos, cond_val
+        self._cond_err, self._cond_ext_drift = cond_err, ext_drift
         if fit_normalizer:  # fit normalizer to detrended data
             self.normalizer.fit(self.cond_val - self.cond_trend)
         if fit_variogram:  # fitting model to empirical variogram of data
@@ -784,8 +775,6 @@ class Krige(Field):
         self._krige_mat = self._cond_drift = None
         if self.is_local:
             # the systems are set up for each target point by the backend
-            if not np.all(np.isfinite(self._krige_pos)):
-                raise ValueError("Krige: cond_pos has non-finite values.")
             self._cond_drift = self._get_drift(
                 self.cond_pos, self.cond_ext_drift, self.cond_no
             )
@@ -911,23 +900,7 @@ class Krige(Field):
 
     @cond_err.setter
     def cond_err(self, value):
-        if isinstance(value, str) and value == "nugget":
-            self._cond_err = value
-        else:
-            if self.exact:
-                raise ValueError(
-                    "krige.cond_err: measurement errors can't be given, "
-                    "when interpolator should be exact."
-                )
-            value = np.asarray(value, dtype=np.double).reshape(-1)
-            if value.size == 1:
-                self._cond_err = value.item()
-            else:
-                if value.size != self.cond_no:
-                    raise ValueError(
-                        "krige.cond_err: wrong number of measurement errors."
-                    )
-                self._cond_err = value
+        self._cond_err = self._pre_cond_err(value, self.cond_no)
 
     @property
     def cond_no(self):

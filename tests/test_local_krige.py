@@ -393,14 +393,14 @@ class TestLocalKrige(unittest.TestCase):
             # 2D cond_val, but fitting is not possible
             (dict(cond_val=[val, val], fit_variogram=True), True),
             (dict(cond_val=[val, val], fit_normalizer=True), True),
-            # wrong shapes, found before and after setting cond_pos/cond_val
+            # wrong shapes
             (dict(cond_pos=new_pos, cond_val=val[1:]), False),
             (dict(cond_pos=new_pos[:, 1:], cond_val=val[1:]), False),
             (dict(cond_val=val + 1, cond_err=[0.1, 0.2]), False),
             (dict(cond_val=val + 1, ext_drift=drift[1:]), False),
-            # found before fitting, so the model is not changed
+            # the model is not fitted either
             (dict(ext_drift=drift[1:], fit_variogram=True), False),
-            # found when the kriging setup is updated
+            # non-finite positions
             (dict(cond_pos=bad_pos, cond_val=val, ext_drift=drift), False),
         ]
         for local_radius in [None, 6.0]:
