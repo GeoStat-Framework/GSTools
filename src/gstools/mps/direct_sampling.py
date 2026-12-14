@@ -14,7 +14,11 @@ import warnings
 import numpy as np
 
 from gstools.field.base import Field
-from gstools.mps._validation import _validate_real_data, exact_count
+from gstools.mps._validation import (
+    _validate_real_data,
+    condition_values,
+    exact_count,
+)
 from gstools.mps.model import MPSModel
 from gstools.mps.nonstationary import build_zone_selector, resolve_spec
 from gstools.mps.simulate import _simulate_model
@@ -55,20 +59,6 @@ def _check_finite_positions(pos):
             "DirectSampling.set_condition: conditioning positions must be "
             "finite."
         )
-
-
-def _condition_values(values, variable):
-    """Convert hard data without silently dropping infinities or integer bits."""
-    _validate_real_data(
-        values, variable.categorical, "DirectSampling conditioning values"
-    )
-    result = np.asarray(values, dtype=np.double)
-    if np.isinf(result).any():
-        raise ValueError(
-            "DirectSampling: conditioning values must not contain infinity; "
-            "use NaN for unconditioned values."
-        )
-    return result
 
 
 def _warn_nonuniform_axes(axes):
@@ -672,7 +662,11 @@ class DirectSampling(Field):
             )
         values = {}
         for name, value in cond_val.items():
-            arr = _condition_values(value, self._ti.variable(name))
+            arr = condition_values(
+                value,
+                self._ti.variable(name).categorical,
+                "DirectSampling conditioning values",
+            )
             if arr.ndim != 1:
                 raise ValueError(
                     f"DirectSampling: cond_val[{name!r}] must be a 1-D array "
@@ -747,16 +741,11 @@ class DirectSampling(Field):
         become a full-mismatch (or, for the raw kernel, an invalid index). The
         effective matrices are the primary TI's and any cleanup
         ``post_processing_variables`` override's; a finite hard value must be a
-        valid code ``[0, C)`` of each.
+        valid code ``[0, C)`` of each. ``values_by_name`` must already have
+        passed :func:`~gstools.mps._validation.condition_values`.
         """
         from gstools.mps.training_image import _check_category_codes
 
-        for vals in values_by_name.values():
-            if np.isinf(np.asarray(vals, dtype=np.double)).any():
-                raise ValueError(
-                    "DirectSampling: conditioning values must not contain "
-                    "infinity; use NaN for unconditioned values."
-                )
         checks = {}
         for var in self._ti.variables:
             if var.penalty_matrix is not None:

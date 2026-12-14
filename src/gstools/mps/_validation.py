@@ -12,6 +12,22 @@ def read_only_copy(arr):
     return arr
 
 
+def condition_values(values, categorical, context):
+    """Return hard conditioning values as float64, NaN marking missing ones.
+
+    This is the single check for conditioning values: they must be float64,
+    and not be infinity.
+    """
+    _validate_real_data(values, categorical, context)
+    result = np.asarray(values, dtype=np.double)
+    if np.isinf(result).any():
+        raise ValueError(
+            f"{context}: conditioning values must not contain infinity; "
+            "use NaN for unconditioned values."
+        )
+    return result
+
+
 def exact_count(value, *, minimum, context):
     """Return ``value`` as an int.
 

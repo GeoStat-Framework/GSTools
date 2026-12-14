@@ -15,7 +15,7 @@ from gstools import config
 # gstools_core package and its supported MPS API revision.
 from gstools.mps._core import mps_cleanup_pass as _mps_cleanup_pass_gsc
 from gstools.mps._core import mps_simulate as _mps_simulate_gsc
-from gstools.mps._validation import _validate_real_data, exact_count
+from gstools.mps._validation import condition_values, exact_count
 from gstools.mps.neighbors import _lag_transform_matrices, _precompute_offsets
 
 
@@ -182,13 +182,21 @@ def _build_path(unknown, path, rng_path, sim_shape):
 
 
 def _condition_arrays(conditions, dim):
-    """Return conditioning data as ``(nodes, {variable: values})`` arrays.
+    """Return checked conditioning data as ``(nodes, {variable: values})``.
 
-    The array form passes through unchanged; a ``{node_index: {variable:
-    value}}`` dict is converted, with ``NaN`` where a node lacks a variable.
+    Accepts the array form or a ``{node_index: {variable: value}}`` dict,
+    which gets ``NaN`` for nodes with missing variables. Every value column is
+    checked here with :func:`~gstools.mps._validation.condition_values`, so
+    the engine can use the result as is.
     """
     if not isinstance(conditions, dict):
-        return conditions
+        nodes, values = conditions
+        return nodes, {
+            v: condition_values(
+                column, False, f"DirectSampling conditioning {v!r}"
+            )
+            for v, column in values.items()
+        }
     idx = np.array(list(conditions))
     if idx.dtype.kind not in "iu":
         raise ValueError(
@@ -201,13 +209,18 @@ def _condition_arrays(conditions, dim):
     ):
         raise OverflowError("ds_simulate: condition node index exceeds intp")
     idx = idx.astype(np.intp).reshape(len(conditions), dim)
-    values = {}
+    # Collect Python objects first: writing a large integer straight into a
+    # float array would round it before it can be checked.
+    columns = {}
     for k, vd in enumerate(conditions.values()):
         for v, val in vd.items():
-            _validate_real_data(
-                val, False, f"DirectSampling conditioning {v!r}"
-            )
-            values.setdefault(v, np.full(len(conditions), np.nan))[k] = val
+            columns.setdefault(v, [np.nan] * len(conditions))[k] = val
+    values = {
+        v: condition_values(
+            column, False, f"DirectSampling conditioning {v!r}"
+        )
+        for v, column in columns.items()
+    }
     return tuple(idx.T), values
 
 
@@ -280,17 +293,11 @@ class _DirectSamplingEngine:
             v: self._conditioned[row].reshape(sim_shape).view(bool)
             for row, v in enumerate(self.variables)
         }
+        # ``conditions`` comes checked from ``DirectSampling.set_condition``
+        # or from ``_condition_arrays`` in ``ds_simulate``.
         if conditions:
-            nodes, values = _condition_arrays(conditions, self.dim)
+            nodes, values = conditions
             for v, column in values.items():
-                _validate_real_data(
-                    column, False, f"DirectSampling conditioning {v!r}"
-                )
-                column = np.asarray(column, dtype=np.float64)
-                if np.isinf(column).any():
-                    raise ValueError(
-                        "DirectSampling: conditioning values must be finite or NaN"
-                    )
                 known = ~np.isnan(column)
                 at = tuple(n[known] for n in nodes)
                 if (
@@ -756,6 +763,8 @@ def ds_simulate(
         post_processing=post if passes else None,
         active_mask=active_mask,
     )
+    if conditions:
+        conditions = _condition_arrays(conditions, len(sim_shape))
     return _simulate_model(
         model,
         sim_shape,

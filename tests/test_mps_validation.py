@@ -301,6 +301,30 @@ class TestInputValidation(unittest.TestCase):
                 conditions={(1.9,): {"field": 1.0}},
             )
 
+    def test_ds_simulate_checks_condition_values(self):
+        rng = np.random.RandomState(0).random_sample
+        array_form = (
+            (np.array([1, 2]),),
+            {"field": np.array([1.0, np.inf])},
+        )
+        cases = [
+            ("dict", {(1,): {"field": np.inf}}, "infinity"),
+            ("array", array_form, "infinity"),
+            ("large int", {(1,): {"field": 2**60 + 1}}, "representable"),
+        ]
+        for label, conditions, message in cases:
+            with self.subTest(form=label):
+                with self.assertRaisesRegex(ValueError, message):
+                    ds_simulate(
+                        TrainingImage(np.zeros(9)),
+                        (4,),
+                        threshold=None,
+                        scan_fraction=1.0,
+                        rng_path=rng,
+                        rng_nodes=rng,
+                        conditions=conditions,
+                    )
+
 
 class TestThresholdContract(unittest.TestCase):
     def test_default_and_explicit_none_match_fields_and_streams(self):
