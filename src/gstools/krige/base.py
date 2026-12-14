@@ -657,6 +657,7 @@ class Krige(Field):
 
         This method could also be used to update the kriging setup, when
         properties were changed. Then you can call it without arguments.
+        If an error is raised, the previous conditions are kept.
 
         Parameters
         ----------
@@ -692,6 +693,34 @@ class Krige(Field):
             standard bins provided by the :any:`standard_bins` routine.
             Default: False
         """
+        # everything set by _set_condition and _update_setup
+        names = ["_cond_pos", "_cond_val", "_cond_err", "_cond_ext_drift"]
+        names += ["_krige_pos", "_krige_mat", "_cond_drift"]
+        previous = {name: getattr(self, name) for name in names}
+        try:
+            self._set_condition(
+                cond_pos,
+                cond_val,
+                ext_drift,
+                cond_err,
+                fit_normalizer,
+                fit_variogram,
+            )
+        except BaseException:  # also if interrupted (Ctrl-C)
+            for name, value in previous.items():
+                setattr(self, name, value)
+            raise
+
+    def _set_condition(
+        self,
+        cond_pos,
+        cond_val,
+        ext_drift,
+        cond_err,
+        fit_normalizer,
+        fit_variogram,
+    ):
+        """Set the conditions, see :any:`Krige.set_condition`."""
         # only use existing external drift, if no new positions are given
         ext_drift = (
             self._cond_ext_drift
@@ -714,13 +743,20 @@ class Krige(Field):
                 "Krige: fit_normalizer and fit_variogram are not "
                 "implemented for multiple fields (2D cond_val)."
             )
+        if fit_variogram and self.model.latlon and self.model.temporal:
+            msg = "Krige: can't fit variogram for spatio-temporal latlon data."
+            raise ValueError(msg)
+        # set the measurement errors
+        self.cond_err = cond_err
+        # set the external drift values
+        self._cond_ext_drift = self._pre_ext_drift(
+            self.cond_no, ext_drift, set_cond=True
+        )
+        # fit after all checks: this changes the given normalizer and model
         if fit_normalizer:  # fit normalizer to detrended data
             self.normalizer.fit(self.cond_val - self.cond_trend)
         if fit_variogram:  # fitting model to empirical variogram of data
             # normalize field
-            if self.model.latlon and self.model.temporal:
-                msg = "Krige: can't fit variogram for spatio-temporal latlon data."
-                raise ValueError(msg)
             field = self.normalizer.normalize(self.cond_val - self.cond_trend)
             field -= self.cond_mean
             sill = np.var(field)
@@ -738,12 +774,6 @@ class Krige(Field):
                 )
             # set the sill to the field variance
             self.model.fit_variogram(*emp_vario, sill=sill)
-        # set the measurement errors
-        self.cond_err = cond_err
-        # set the external drift values and the conditioning points
-        self._cond_ext_drift = self._pre_ext_drift(
-            self.cond_no, ext_drift, set_cond=True
-        )
         # upate the internal kriging settings for the current mode (local/global)
         self._update_setup()
 

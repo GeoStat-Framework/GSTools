@@ -6,6 +6,7 @@ kriging classes with a given local_radius. It mirrors test_krige.py.
 import unittest
 from unittest import mock
 
+import meshio
 import numpy as np
 
 import gstools as gs
@@ -380,6 +381,55 @@ class TestLocalKrige(unittest.TestCase):
         self.assertFalse(krige.is_local)
         self.assertIsNotNone(krige._krige_mat)
 
+    def test_failed_set_condition_keeps_conditions(self):
+        rng = np.random.RandomState(8)
+        pos, new_pos = rng.uniform(0, 10, (2, 2, 20))
+        val, drift = rng.normal(size=(2, 20))
+        target = rng.uniform(0, 10, (2, 5))
+        bad_pos = new_pos.copy()
+        bad_pos[0, 0] = np.nan
+        # wrong arguments and whether they need local kriging
+        cases = [
+            # 2D cond_val, but fitting is not possible
+            (dict(cond_val=[val, val], fit_variogram=True), True),
+            (dict(cond_val=[val, val], fit_normalizer=True), True),
+            # wrong shapes, found before and after setting cond_pos/cond_val
+            (dict(cond_pos=new_pos, cond_val=val[1:]), False),
+            (dict(cond_pos=new_pos[:, 1:], cond_val=val[1:]), False),
+            (dict(cond_val=val + 1, cond_err=[0.1, 0.2]), False),
+            (dict(cond_val=val + 1, ext_drift=drift[1:]), False),
+            # found before fitting, so the model is not changed
+            (dict(ext_drift=drift[1:], fit_variogram=True), False),
+            # found when the kriging setup is updated
+            (dict(cond_pos=bad_pos, cond_val=val, ext_drift=drift), False),
+        ]
+        for local_radius in [None, 6.0]:
+            model = gs.Exponential(dim=2, var=1, len_scale=5, nugget=0.1)
+            krige = gs.krige.ExtDrift(
+                model, pos, val, drift, local_radius=local_radius
+            )
+            args = dict(ext_drift=np.zeros(5))
+            model_ref = str(model)
+            ref = krige(target, **args)
+            for kwargs, only_local in cases:
+                if only_local and local_radius is None:
+                    continue
+                if "ext_drift" not in kwargs and "cond_pos" in kwargs:
+                    kwargs = dict(kwargs, ext_drift=drift)
+                with self.subTest(radius=local_radius, args=list(kwargs)):
+                    with self.assertRaises((ValueError, NotImplementedError)):
+                        krige.set_condition(**kwargs)
+                    self.assertFalse(krige.is_multi)
+                    self.assertEqual(str(model), model_ref)
+                    np.testing.assert_array_equal(krige.cond_pos, pos)
+                    np.testing.assert_array_equal(krige.cond_val, val)
+                    np.testing.assert_array_equal(
+                        krige.cond_ext_drift, [drift]
+                    )
+                    self.assertEqual(krige.cond_err, 0.1)
+                    for res, res_ref in zip(krige(target, **args), ref):
+                        np.testing.assert_array_equal(res, res_ref)
+
     def test_unsupported_subclass(self):
         # subclasses have to opt in to local kriging, the flag isn't inherited
         class Plain(gs.krige.Ordinary):
@@ -425,6 +475,38 @@ class TestLocalKrige(unittest.TestCase):
             gs.IntrinsicCollocated,
         ]:
             self.assertFalse(cls._supports_local)
+
+    def test_mesh_return_stats(self):
+        # two cell blocks to check the splitting of the centroids as well
+        cells = [
+            ("triangle", np.array([[0, 1, 2], [3, 4, 5]])),
+            ("line", np.array([[6, 7], [7, 8], [8, 9]])),
+        ]
+        pnts = np.random.RandomState(3).uniform(0, 5, (10, 2))
+        krige = gs.krige.Ordinary(
+            gs.Exponential(dim=2, len_scale=3),
+            pnts.T,
+            np.arange(10.0),
+            local_radius=4,
+        )
+        for points in ["points", "centroids"]:
+            for var in [True, False]:
+                with self.subTest(points=points, return_var=var):
+                    ref, mesh = (meshio.Mesh(pnts, cells) for _ in range(2))
+                    kwargs = {"points": points, "return_var": var}
+                    krige.mesh(ref, **kwargs)
+                    out = krige.mesh(mesh, return_stats=True, **kwargs)
+                    # the stats are returned, but not stored in the mesh
+                    self.assertEqual(len(out), 3 if var else 2)
+                    self.assertIn("n_solves", out[-1])
+                    names = ["field", "field1"] if var else ["field"]
+                    by_cell = points == "centroids"
+                    data = mesh.cell_data if by_cell else mesh.point_data
+                    ref_data = ref.cell_data if by_cell else ref.point_data
+                    self.assertEqual(list(data), names)
+                    for name in names:
+                        for val, ref_val in zip(data[name], ref_data[name]):
+                            np.testing.assert_array_equal(val, ref_val)
 
     def test_return_stats(self):
         pos = (self.x, self.y[:11])
@@ -642,6 +724,58 @@ class TestLocalKrigeMulti(unittest.TestCase):
         self.assertEqual(
             krige.unstructured(self.points)[0].shape, (self.t, 15)
         )
+
+    def test_plot_and_export_need_a_single_field(self):
+        krige = self._krige(gs.krige.Ordinary, self.cond_val)
+        line = gs.krige.Ordinary(
+            gs.Exponential(dim=1, len_scale=3),
+            self.cond_pos[0],
+            self.cond_val,
+            local_radius=self.radius,
+        )
+        for call in [
+            lambda: krige.structured(self.grid),
+            lambda: krige.unstructured(self.points),
+            lambda: line.unstructured(self.points[0]),
+        ]:
+            call()
+            for obj in [krige, line]:
+                if obj.pos is None:
+                    continue
+                for name in ["field", "krige_var"]:
+                    msg = f"'{name}' holds multiple fields"
+                    with self.assertRaisesRegex(ValueError, msg):
+                        obj.plot(name)
+                    with self.assertRaisesRegex(ValueError, msg):
+                        obj.vtk_export("not_written", name)
+                    with self.assertRaisesRegex(ValueError, msg):
+                        obj.to_pyvista(name)
+        # the way proposed in the message
+        krige.post_field(krige["field"][0], "field_0", process=False)
+        np.testing.assert_array_equal(krige["field_0"], krige["field"][0])
+        krige._check_single("field_0", "plot")
+
+    def test_mesh_needs_a_single_field(self):
+        cells = [("triangle", np.arange(12).reshape(4, 3))]
+        mesh = meshio.Mesh(np.array(self.points).T, cells)
+        krige = self._krige(gs.krige.Ordinary, self.cond_val)
+        for points in ["points", "centroids"]:
+            with self.assertRaisesRegex(ValueError, "multiple fields"):
+                krige.mesh(mesh, points=points)
+        # nothing calculated or stored
+        self.assertEqual(krige.field_names, [])
+        self.assertEqual(mesh.point_data, {})
+        self.assertEqual(mesh.cell_data, {})
+        # the way proposed in the message gives the same as a single field
+        krige.unstructured(mesh.points.T)
+        mesh.point_data["field_0"] = krige["field"][0]
+        single = self._krige(gs.krige.Ordinary, self.cond_val[0])
+        single.mesh(mesh, points="points", name="single")
+        np.testing.assert_allclose(
+            mesh.point_data["field_0"], mesh.point_data["single"], atol=1e-10
+        )
+        single.mesh(mesh, points="centroids", name="single")
+        self.assertEqual(mesh.cell_data["single"][0].shape, (4,))
 
     def test_raise(self):
         cls = gs.krige.Ordinary

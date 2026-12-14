@@ -48,6 +48,9 @@ All notable changes to **GSTools** will be documented in this file.
   - `get_mean`, `only_mean` and `chunk_size` are not available in local mode
   - subclasses of `Krige` have to opt in to local kriging with `_supports_local = True`, so `CollocatedCokriging` stays global
   - `CondSRF` raises an error for kriging instances with multiple fields
+  - `plot`, `vtk_export` and `to_pyvista` raise an error if the selected field holds multiple fields,
+    `mesh` raises an error for kriging instances with multiple fields
+  - `Krige.set_condition` keeps the previous conditions if an error is raised
   - `Field.post_field` got a `stacked` argument to post-process multiple fields at once
   - new example `12_local_extdrift_multi_kriging.py` in the kriging tutorial
 ## [1.7.0] - Morphic Mint - 2025-04
