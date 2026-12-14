@@ -401,9 +401,7 @@ class DirectSampling(Field):
         # shape, and callables are materialized and finiteness-checked.
         # Coordinate callables receive one flat array per axis (meshgridded in
         # C-order), so ``f(*grid_coords)`` yields one value per simulation node.
-        grid_coords = [
-            g.ravel() for g in np.meshgrid(*self.pos, indexing="ij")
-        ]
+        grid_coords = [g.ravel() for g in pos]
         rotation_map, _ = resolve_spec(
             self._mps_model.rotation,
             shape,
