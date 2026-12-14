@@ -11,39 +11,16 @@ from gstools.tools.geometric import generate_grid
 
 
 @contextlib.contextmanager
-def native_threads():
-    """Record the worker count Core reports for main and cleanup passes."""
-    main, cleanup = [], []
-    run, clean = _simulate._mps_simulate_gsc, _simulate._mps_cleanup_pass_gsc
-
-    def run_spy(**kwargs):
-        result = run(**kwargs)
-        main.append(result[3])
-        return result
-
-    def clean_spy(**kwargs):
-        result = clean(**kwargs)
-        cleanup.append(result[2])
-        return result
-
-    with mock.patch.object(
-        _simulate, "_mps_simulate_gsc", run_spy
-    ), mock.patch.object(_simulate, "_mps_cleanup_pass_gsc", clean_spy):
-        yield main, cleanup
-
-
-@contextlib.contextmanager
 def native_calls():
-    """Record each Core engine call as ``(name, search, diagnostics)``."""
+    """Record each Core engine call as ``(name, search)``."""
     calls = []
 
     def spy(name):
         native = getattr(_simulate, name)
 
         def call(**kwargs):
-            result = native(**kwargs)
-            calls.append((name, kwargs["search"], result))
-            return result
+            calls.append((name, kwargs["search"]))
+            return native(**kwargs)
 
         return call
 

@@ -28,7 +28,7 @@ def _import_core_with(fake_core):
 
 def _fake_core(revision=_core._REQUIRED_MPS_API, skip=()):
     fake = types.ModuleType("gstools_core")
-    fake.__version__ = "1.4.0"
+    fake.__version__ = "1.5.0"
     for name in _core._REQUIRED_EXPORTS:
         if name not in skip:
             setattr(fake, name, getattr(_core._gstools_core, name))
@@ -49,7 +49,7 @@ class TestCoreRequired(unittest.TestCase):
             _import_core_with(old)
 
     def test_other_interface_revision(self):
-        for revision in (0, 2, 8, None, "1"):
+        for revision in (0, 1, 3, None, "2"):
             with self.subTest(revision=revision):
                 with self.assertRaisesRegex(ImportError, "revision"):
                     _import_core_with(_fake_core(revision))

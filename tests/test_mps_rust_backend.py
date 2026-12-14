@@ -1,7 +1,6 @@
 """Direct Sampling through the GSTools-Core engine."""
 
 import inspect
-import textwrap
 import unittest
 from unittest import mock
 
@@ -106,16 +105,6 @@ class TestRustBackend(unittest.TestCase):
             "progress", inspect.signature(_simulate.ds_simulate).parameters
         )
 
-    def test_core_reports_used_threads(self):
-        ti = TrainingImage(_training_data(), categorical=True)
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.3), seed=42)
-        with native_calls() as calls:
-            result = ds(_positions((24, 24)), num_threads=4, store=False)
-        self.assertTrue(np.isfinite(result).all())
-        ((_, search, diagnostics),) = calls
-        self.assertEqual(search["num_threads"], 4)
-        self.assertTrue(1 <= diagnostics[3] <= 4)
-
     def test_thread_setting_reaches_core_unchanged(self):
         from gstools import config
         from gstools.mps import PostProcessing
@@ -141,51 +130,14 @@ class TestRustBackend(unittest.TestCase):
                 )
             np.testing.assert_array_equal(field, expected)
             # The main pass and every cleanup pass use the same setting.
-            names = [name for name, _, _ in calls]
+            names = [name for name, _ in calls]
             self.assertEqual(names.count("_mps_cleanup_pass_gsc"), 2)
             self.assertEqual(
-                {search["num_threads"] for _, search, _ in calls}, {native}
+                {search["num_threads"] for _, search in calls}, {native}
             )
         with mock.patch.object(config, "NUM_THREADS", 2.5):
             with self.assertRaisesRegex(ValueError, "NUM_THREADS"):
                 ds(positions, seed=3, store=False)
-
-    def test_default_threads_follow_rayon_environment(self):
-        import os
-        import subprocess
-        import sys
-
-        script = """
-        import numpy as np
-        from gstools.mps import DirectSampling, MPSModel, TrainingImage
-        from gstools.mps import simulate
-
-        coords = np.indices((32, 32))
-        ti = TrainingImage(((coords[0] // 4 + coords[1] // 5) % 3).astype(float),
-                           categorical=True)
-        ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-        pos = [np.arange(24.0), np.arange(24.0)]
-        native = simulate._mps_simulate_gsc
-        seen = []
-
-        def spy(**kwargs):
-            result = native(**kwargs)
-            seen.append((kwargs["search"]["num_threads"], result[3]))
-            return result
-
-        simulate._mps_simulate_gsc = spy
-        default = ds(pos, seed=9, store=False)
-        assert seen == [(None, 2)], seen
-        for threads in (1, 2):
-            np.testing.assert_array_equal(default, ds(pos, seed=9, num_threads=threads,
-                                                      store=False))
-        """
-        env = dict(os.environ, RAYON_NUM_THREADS="2")
-        subprocess.run(
-            [sys.executable, "-c", textwrap.dedent(script)],
-            check=True,
-            env=env,
-        )
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ _REQUIRED_EXPORTS = (
 # Interface revision of the MPS functions. The Core package version does not
 # change with every interface change, so Core reports this number as well.
 # Update it together with ``mps_api_version`` in GSTools-Core.
-_REQUIRED_MPS_API = 1
+_REQUIRED_MPS_API = 2
 _MSG = "GSTools MPS requires gstools-core with MPS support"
 
 try:

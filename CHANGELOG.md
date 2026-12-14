@@ -27,7 +27,7 @@ All notable changes to **GSTools** will be documented in this file.
   - everything lives under `gs.mps`: `TrainingImage`/`Variable` hold the training data and the per-variable pattern distance,
     `MPSModel` bundles the search parameters (every parameter is a validated, settable property),
     `DirectSampling` generates the fields
-  - the simulation runs in GSTools-Core (>= 1.4.0); it uses `num_threads` and yields identical results
+  - the simulation runs in GSTools-Core (>= 1.5.0); it uses `num_threads` and yields identical results
     for any thread count with fixed seeds
   - univariate and multivariate (joint) simulation, conditioning, masked (NaN) training images,
     categorical and continuous distances including a per-category penalty matrix

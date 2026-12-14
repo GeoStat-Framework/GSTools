@@ -443,7 +443,7 @@ Requirements
 - `emcee >= 3.0.0 <https://github.com/dfm/emcee>`_
 - `pyevtk >= 1.1.1 <https://github.com/pyscience-projects/pyevtk>`_
 - `meshio >= 5.1.0 <https://github.com/nschloe/meshio>`_
-- `GSTools-Core >= 1.4.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
+- `GSTools-Core >= 1.5.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
 
 
 Optional

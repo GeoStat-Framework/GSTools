@@ -497,7 +497,7 @@ class _DirectSamplingEngine:
 
     def _run_rust_engine(self, n_threads):
         """Run the complete node path inside one Rust call."""
-        strict_fallbacks, _, _, _, collapsed_lags = _mps_simulate_gsc(
+        strict_fallbacks, collapsed_lags = _mps_simulate_gsc(
             training=self._training,
             grid=self._grid,
             path=self._native_path(self.path, self.u_start, self.u_fallback),
@@ -539,7 +539,7 @@ class _DirectSamplingEngine:
         ``n_threads``.
         """
         training, variables, scan_fraction = inputs
-        strict_fallbacks, collapsed_lags, _used = _mps_cleanup_pass_gsc(
+        strict_fallbacks, collapsed_lags = _mps_cleanup_pass_gsc(
             training=training,
             grid=self._grid,
             path=self._native_path(order, u_start, u_fallback),

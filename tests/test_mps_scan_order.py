@@ -3,7 +3,6 @@
 import unittest
 
 import numpy as np
-from mps_fixtures import native_threads
 
 import gstools as gs
 
@@ -53,11 +52,9 @@ class TestScanOrder(unittest.TestCase):
             with self.subTest(scan_path=scan_path):
                 pos = [np.arange(24, dtype=float)] * 2  # 576 nodes
                 ds = _ds(scan_path)
-                with native_threads() as (used_threads, _):
-                    serial = ds(pos, seed=5, num_threads=1)
-                    parallel = ds(pos, seed=5, num_threads=4)
+                serial = ds(pos, seed=5, num_threads=1)
+                parallel = ds(pos, seed=5, num_threads=4)
                 np.testing.assert_array_equal(serial, parallel)
-                self.assertEqual(used_threads, [1, 4])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,6 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from mps_fixtures import native_threads
 
 from gstools.mps import (
     DirectSampling,
@@ -149,24 +148,22 @@ class TestActiveMask(unittest.TestCase):
         )
         ds = DirectSampling(model, seed=5)
         ds.set_condition([[2.0], [3.0]], {"a": [2.0], "b": [np.nan]})
-        with native_threads() as (main, cleanup):
-            a = ds(
-                [np.arange(24.0), np.arange(24.0)],
-                num_threads=1,
-                seed=5,
-                store=False,
-            )
-            b = ds(
-                [np.arange(24.0), np.arange(24.0)],
-                num_threads=4,
-                seed=5,
-                store=False,
-            )
+        a = ds(
+            [np.arange(24.0), np.arange(24.0)],
+            num_threads=1,
+            seed=5,
+            store=False,
+        )
+        b = ds(
+            [np.arange(24.0), np.arange(24.0)],
+            num_threads=4,
+            seed=5,
+            store=False,
+        )
         for first, second in zip(a, b):
             np.testing.assert_array_equal(first, second)
             self.assertTrue(np.isnan(first[~mask]).all())
         self.assertEqual(a[0][2, 3], 2)
-        self.assertTrue(main == cleanup == [1, 4])
 
     def test_explicit_path_cannot_omit_active_nodes_and_drops_inactive_extras(
         self,
@@ -225,7 +222,7 @@ class TestActiveMask(unittest.TestCase):
             np.isnan(a[~mask]).all() and np.isfinite(a[mask]).all()
         )
 
-    def test_continuous_masked_cleanup_uses_parallel_workers(self):
+    def test_continuous_masked_cleanup_serial_equals_parallel(self):
         for distance in ["l1", "l2", "l3.5", "variation", "variation1.5"]:
             with self.subTest(distance=distance):
                 rng = np.random.default_rng(100)
@@ -247,17 +244,15 @@ class TestActiveMask(unittest.TestCase):
                     )
                 )
                 ds.set_condition([[1], [1]], [0.7])
-                with native_threads() as (main, cleanup):
-                    serial, parallel = [
-                        ds(
-                            [np.arange(26)] * 2,
-                            seed=12,
-                            num_threads=t,
-                            store=False,
-                        )
-                        for t in (1, 4)
-                    ]
-                self.assertTrue(main == cleanup == [1, 4])
+                serial, parallel = [
+                    ds(
+                        [np.arange(26)] * 2,
+                        seed=12,
+                        num_threads=t,
+                        store=False,
+                    )
+                    for t in (1, 4)
+                ]
                 np.testing.assert_array_equal(serial, parallel)
                 self.assertTrue(np.isnan(serial[~mask]).all())
                 self.assertEqual(serial[1, 1], 0.7)

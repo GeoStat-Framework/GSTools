@@ -5,7 +5,6 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from mps_fixtures import native_threads
 
 from gstools.mps import (
     DirectSampling,
@@ -285,19 +284,18 @@ class TestSeedContract(unittest.TestCase):
             [[0, 1, 2], [0, 1, 2]],
             {"facies": [1, np.nan, 0], "value": [np.nan, 2, 0]},
         )
-        with native_threads() as (main, cleanup):
-            outputs = [
-                ds(
-                    [np.arange(26)] * 2,
-                    seed=7,
-                    path_seed=19,
-                    node_seed=505,
-                    num_threads=threads,
-                    post_process=False,
-                    store=False,
-                )
-                for threads in [1, 4]
-            ]
+        outputs = [
+            ds(
+                [np.arange(26)] * 2,
+                seed=7,
+                path_seed=19,
+                node_seed=505,
+                num_threads=threads,
+                post_process=False,
+                store=False,
+            )
+            for threads in [1, 4]
+        ]
         for first, second in zip(*outputs):
             np.testing.assert_array_equal(first, second)
         self.assertEqual(outputs[0][0][0, 0], 1)
@@ -305,8 +303,6 @@ class TestSeedContract(unittest.TestCase):
         self.assertEqual(tuple(field[2, 2] for field in outputs[0]), (0, 0))
         self.assertTrue(np.isin(outputs[0][0], [0, 1]).all())
         self.assertTrue(np.isin(outputs[0][1], [0, 2]).all())
-        self.assertEqual(main, [1, 4])
-        self.assertEqual(cleanup, [1, 4])
 
     def test_infinite_condition_rejected_transactionally(self):
         for multivariate in [False, True]:
