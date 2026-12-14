@@ -79,16 +79,6 @@ _BIG_POS = (np.arange(24.0), np.arange(24.0))
 
 
 class TestCleanupPasses(unittest.TestCase):
-    # --- Explicitly configured variable settings ---
-    def test_variable_records_explicit_fields(self):
-        v = Variable("c", np.zeros((4, 4)), distance_power=0.5)
-        self.assertEqual(v._explicit, frozenset({"distance_power"}))
-        plain = Variable("c", np.zeros((4, 4)))
-        self.assertEqual(plain._explicit, frozenset())
-        # replace() carries the full search config as explicit (it passes them all)
-        repl = plain.replace(n_neighbors=5)
-        self.assertIn("n_neighbors", repl._explicit)
-
     # --- effort check: variation cleanup must keep >= 2 neighbours ---
     def test_post_pass_effort_rejects_variation_below_two_neighbours(self):
         ti = gs.mps.TrainingImage(
@@ -341,12 +331,12 @@ class TestCleanupPasses(unittest.TestCase):
             )
         self.assertIs(model.post_processing, post)
 
-    def test_low_level_cleanup_override_keeps_primary_data(self):
+    def test_low_level_cleanup_overrides(self):
         ti = _ti()
         rng = RNG(0).random
-        other = Variable("field", np.ones(ti.shape))
-        with self.assertRaisesRegex(ValueError, "keep the primary"):
-            ds_simulate(
+
+        def run(overrides):
+            return ds_simulate(
                 ti,
                 ti.shape,
                 threshold=None,
@@ -354,8 +344,17 @@ class TestCleanupPasses(unittest.TestCase):
                 rng_path=rng,
                 rng_nodes=rng,
                 post_processing=1,
-                post_processing_variables=[other],
+                post_processing_overrides=overrides,
             )
+
+        # Only search settings can be overridden, never the data.
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            run({"field": {"data": np.ones(ti.shape)}})
+        with self.assertRaisesRegex(ValueError, "not found"):
+            run({"missing": {"n_neighbors": 4}})
+        self.assertEqual(
+            run({"field": {"n_neighbors": 4}})["field"].shape, ti.shape
+        )
 
 
 if __name__ == "__main__":

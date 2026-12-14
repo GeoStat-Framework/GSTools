@@ -740,7 +740,7 @@ class DirectSampling(Field):
         scan, so a non-integer, negative, or out-of-range code would silently
         become a full-mismatch (or, for the raw kernel, an invalid index). The
         effective matrices are the primary TI's and any cleanup
-        ``post_processing_variables`` override's; a finite hard value must be a
+        ``PostProcessing`` override's; a finite hard value must be a
         valid code ``[0, C)`` of each. ``values_by_name`` must already have
         passed :func:`~gstools.mps._validation.condition_values`.
         """

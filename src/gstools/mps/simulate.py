@@ -632,7 +632,7 @@ def ds_simulate(
     post_processing=0,
     post_processing_factor=1.0,
     post_processing_path=None,
-    post_processing_variables=None,
+    post_processing_overrides=None,
     post_processing_mask=None,
     active_mask=None,
 ):
@@ -717,40 +717,17 @@ def ds_simulate(
     from gstools.mps._validation import exact_count
     from gstools.mps.model import MPSModel
     from gstools.mps.post_processing import PostProcessing
-    from gstools.mps.training_image import Variable
 
     passes = exact_count(post_processing, minimum=0, context="post_processing")
     if num_threads is not None:
         num_threads = exact_count(
             num_threads, minimum=0, context="num_threads"
         )
-    overrides = {}
-    for var in (
-        () if post_processing_variables is None else post_processing_variables
-    ):
-        if not isinstance(var, Variable):
-            raise TypeError(
-                "post_processing_variables must contain Variable objects"
-            )
-        if var.name in overrides:
-            raise ValueError(f"duplicate cleanup override for {var.name!r}")
-        primary = training_image.variable(var.name)
-        if var.categorical != primary.categorical or (
-            var.data is not primary.data
-            and not np.array_equal(var.data, primary.data, equal_nan=True)
-        ):
-            raise ValueError(
-                f"cleanup override {var.name!r} must keep the primary Variable's "
-                "data and categorical kind"
-            )
-        overrides[var.name] = {
-            field: getattr(var, field) for field in var._explicit
-        }
     post = PostProcessing(
         max(1, passes),
         factor=post_processing_factor,
         path=post_processing_path,
-        overrides=overrides,
+        overrides=post_processing_overrides,
         mask=post_processing_mask,
     )
     model = MPSModel(

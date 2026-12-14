@@ -10,7 +10,6 @@ The following classes and functions are provided
    TrainingImage
 """
 
-import functools
 import warnings
 
 import numpy as np
@@ -165,22 +164,6 @@ SEARCH_FIELDS = frozenset(
 )
 
 
-def _record_explicit(init):
-    """Remember which search-config fields the caller passed explicitly.
-
-    Used by post-processing overrides: ``ti.variable(name).replace(distance=…)``
-    must apply only the fields the caller actually set, inheriting the rest from
-    the primary variable (see :func:`_resolve_post_ti`).
-    """
-
-    @functools.wraps(init)
-    def wrapper(self, *args, **kwargs):
-        init(self, *args, **kwargs)
-        self._explicit = frozenset(kwargs) & SEARCH_FIELDS
-
-    return wrapper
-
-
 def _view_variable(var, slices):
     """Variable sharing ``var``'s configuration with ``data = var.data[slices]``.
 
@@ -233,7 +216,6 @@ class Variable:
         event. ``None`` → no limit (default).
     """
 
-    @_record_explicit
     def __init__(
         self,
         name,
@@ -495,7 +477,6 @@ class Variable:
             variable = Variable(
                 self._name, self._data, _trusted=True, **kwargs
             )
-        variable._explicit = frozenset(overrides)
         return variable
 
     def __repr__(self):
