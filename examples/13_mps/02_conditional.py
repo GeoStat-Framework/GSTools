@@ -3,7 +3,7 @@ Conditioning to hard data
 -------------------------
 
 Real simulations must honour measured data (boreholes, samples). Direct
-Sampling supports this through :meth:`~gstools.DirectSampling.set_condition`:
+Sampling supports this through :meth:`~gstools.mps.DirectSampling.set_condition`:
 conditioning values are pinned into the grid before simulation and preserved
 exactly, while the rest of the field is filled in around them.
 
