@@ -24,6 +24,7 @@ Subpackages
     tools
     transform
     normalizer
+    mps
     geometry
 
 Classes
@@ -175,6 +176,7 @@ from gstools import (  # noqa: I001
     covmodel,
     field,
     krige,
+    mps,
     cokriging,
     geometry,
     normalizer,
@@ -264,7 +266,7 @@ __all__ += [
     "random",
     "tools",
 ]
-__all__ += ["transform", "normalizer", "config"]
+__all__ += ["transform", "normalizer", "config", "mps"]
 __all__ += [
     "CovModel",
     "SumModel",

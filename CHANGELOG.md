@@ -14,6 +14,29 @@ All notable changes to **GSTools** will be documented in this file.
 - add collocated cokriging [#396](https://github.com/GeoStat-Framework/GSTools/pull/396)
   - new `SimpleCollocated` (SCCK) and `IntrinsicCollocated` (ICCK) classes, subclassing `CollocatedCokriging`
   - uses a `Correlogram` to relate the secondary variable to the primary at the estimation location
+- add comprehensive benchmark suite for two-point statistics workflows [#410](https://github.com/GeoStat-Framework/GSTools/pull/410)
+  - covers variogram estimation, kriging, and random field generation
+  - includes OpenMP thread-count scaling analysis (1/2/4/8 threads)
+  - interactive HTML report with per-case and per-thread-count comparisons
+- add benchmarking CI workflows [#410](https://github.com/GeoStat-Framework/GSTools/pull/410)
+  - automated ASV performance comparisons for benchmark-relevant pull requests
+  - benchmark results posted as PR comments with Mann-Whitney U statistical test
+  - cumulative benchmark history published to GitHub Pages for
+    benchmark-relevant changes on main
+- add Multiple Point Statistics with the Direct Sampling algorithm (new `gstools.mps` subpackage) [#416](https://github.com/GeoStat-Framework/GSTools/pull/416), [#428](https://github.com/GeoStat-Framework/GSTools/pull/428)
+  - everything lives under `gs.mps`: `TrainingImage`/`Variable` hold the training data and the per-variable pattern distance,
+    `MPSModel` bundles the search parameters (every parameter is a validated, settable property),
+    `DirectSampling` generates the fields
+  - the simulation runs in GSTools-Core (>= 1.5.0); it uses `num_threads` and yields identical results
+    for any thread count with fixed seeds
+  - univariate and multivariate (joint) simulation, conditioning, masked (NaN) training images,
+    categorical and continuous distances including a per-category penalty matrix
+  - `threshold=None` (default) takes the best candidate within the scan budget,
+    a positive threshold accepts the first candidate below it
+  - geometric non-stationarity via `MPSModel(rotation=..., scale=...)`, zonation via `Zone`,
+    and active simulation domains via `MPSModel(active_mask=...)`
+  - post-processing passes configured with `PostProcessing`, which can override search settings for the passes
+  - gallery of examples (`examples/13_mps`) with saved results
 - add surface-based stochastic geometry `gstools.geometry` [#XXX](https://github.com/GeoStat-Framework/GSTools/pull/421)
   - interfaces are height functions, i.e. random fields on the `(d - 1)`-dimensional lateral domain, evaluated exactly at any point
   - new `LayerStack` stacking positive log-thicknesses (`Layer`, `LogLink`), so interfaces never cross

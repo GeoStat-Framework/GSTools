@@ -43,6 +43,7 @@ GSTools provides geostatistical tools for various purposes:
 - plurigaussian field simulations (PGS)
 - surface-based stochastic geometry with borehole conditioning
 - collocated cokriging
+- multiple point statistics (Direct Sampling)
 - plotting and exporting routines
 
 
@@ -57,8 +58,7 @@ Install the package by typing the following command in a command terminal:
     conda install gstools
 
 In case conda forge is not set up for your system yet, see the easy to follow
-instructions on [conda forge][conda_forge_link]. Using conda, the parallelized
-version of GSTools should be installed.
+instructions on [conda forge][conda_forge_link].
 
 
 ### pip
@@ -70,6 +70,17 @@ running. Install the package by typing the following command in a command termin
     pip install gstools
 
 To install the latest development version via pip, see the
+[documentation][doc_install_link].
+
+
+### uv
+
+GSTools can be installed via [uv][uv_link] on Linux, Mac, and Windows.
+Install the package by typing the following command in a command terminal:
+
+    uv add gstools
+
+To install the latest development version via uv, see the
 [documentation][doc_install_link].
 
 
@@ -108,7 +119,8 @@ The documentation also includes some [tutorials][tut_link], showing the most imp
 - [Spatio-Temporal Modelling][tut9_link]
 - [Normalizing Data][tut10_link]
 - [Plurigaussian Field Generation (PGS)][tut11_link]
-- [Stochastic Geometry][tut13_link]
+- [Multiple Point Statistics (MPS)][tut13_link]
+- [Stochastic Geometry][tut14_link]
 - [Miscellaneous examples][tut0_link]
 
 The associated python scripts are provided in the `examples` folder.
@@ -417,6 +429,7 @@ You can contact us via <info@geostat-framework.org>.
 
 [pip_link]: https://pypi.org/project/gstools
 [conda_link]: https://docs.conda.io/en/latest/miniconda.html
+[uv_link]: https://docs.astral.sh/uv/
 [conda_forge_link]: https://github.com/conda-forge/gstools-feedstock#installing-gstools
 [conda_pip]: https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-pkgs.html#installing-non-conda-packages
 [pipiflag]: https://pip-python3.readthedocs.io/en/latest/reference/pip_install.html?highlight=i#cmdoption-i
@@ -438,7 +451,8 @@ You can contact us via <info@geostat-framework.org>.
 [tut9_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/09_spatio_temporal/index.html
 [tut10_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/10_normalizer/index.html
 [tut11_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/11_plurigaussian/index.html
-[tut13_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/13_geometry/index.html
+[tut13_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/13_mps/index.html
+[tut14_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/14_geometry/index.html
 [tut0_link]: https://geostat-framework.readthedocs.io/projects/gstools/en/stable/examples/00_misc/index.html
 [cor_link]: https://en.wikipedia.org/wiki/Autocovariance#Normalization
 [vtk_link]: https://www.vtk.org/

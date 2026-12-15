@@ -36,6 +36,7 @@ GSTools provides geostatistical tools for various purposes:
 - plurigaussian field simulations (PGS)
 - surface-based stochastic geometry with borehole conditioning
 - collocated cokriging
+- multiple point statistics (Direct Sampling)
 - plotting and exporting routines
 
 
@@ -77,10 +78,29 @@ To get the latest development version you can install it directly from GitHub:
 
 If something went wrong during installation, try the :code:`-I` `flag from pip <https://pip-python3.readthedocs.io/en/latest/reference/pip_install.html?highlight=i#cmdoption-i>`_.
 
+uv
+--
+
+uv can be installed via `pip <https://docs.astral.sh/uv/>`_ on Linux, Mac,
+and Windows.
+Install the package by typing the following command in a command terminal:
+
+.. code-block:: none
+
+    uv add gstools
+
+To get the latest development version you can install it directly from GitHub:
+
+.. code-block:: none
+
+    uv add "gstools @ git+https://github.com/GeoStat-Framework/GSTools.git"
+
+
 **Running GSTools in parallel**
 
 The number of parallel threads can be set with the global variable
 `config.NUM_THREADS`. If not set, all available cores are used.
+For seeded reproducibility of MPS Direct Sampling, see :ref:`mps-contracts`.
 
 
 Citation
@@ -114,7 +134,8 @@ showing the most important use cases of GSTools, which are
 - `Spatio-Temporal Modelling <examples/09_spatio_temporal/index.html>`__
 - `Normalizing Data <examples/10_normalizer/index.html>`__
 - `Plurigaussian Field Generation (PGS) <examples/11_plurigaussian/index.html>`__
-- `Stochastic Geometry <examples/13_geometry/index.html>`__
+- `Multiple Point Statistics (MPS) <examples/13_mps/index.html>`__
+- `Stochastic Geometry <examples/14_geometry/index.html>`__
 - `Miscellaneous examples <examples/00_misc/index.html>`__
 
 
@@ -424,12 +445,12 @@ Requirements
 - `emcee >= 3.0.0 <https://github.com/dfm/emcee>`_
 - `pyevtk >= 1.1.1 <https://github.com/pyscience-projects/pyevtk>`_
 - `meshio >= 5.1.0 <https://github.com/nschloe/meshio>`_
+- `GSTools-Core >= 1.5.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
 
 
 Optional
 --------
 
-- `GSTools-Core >= 0.2.0 <https://github.com/GeoStat-Framework/GSTools-Core>`_
 - `matplotlib <https://matplotlib.org>`_
 - `pyvista <https://docs.pyvista.org>`_
 

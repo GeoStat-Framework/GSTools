@@ -1,0 +1,82 @@
+Bundled MPS input data
+======================
+
+This directory contains small input arrays used by the MPS documentation
+examples. They are bundled so the Sphinx-Gallery build can run without network
+downloads or expensive training-image preparation steps.
+
+Third-party inputs
+------------------
+
+strebelle_channel_ti.npz
+    Source: GeoDataSets by Michael Pyrcz (GeostatsGuy)
+    https://github.com/GeostatsGuy/GeoDataSets
+
+    Upstream file:
+    MPS_Training_image_and_Realizations_500.npz
+
+    License: MIT. The local copy of the GeoDataSets MIT license is stored in
+    GEODATASETS-MIT.txt.
+
+    Citation: Strebelle, S. (2002), "Conditional simulation of complex
+    geological structures using multiple-point statistics", Mathematical
+    Geology, 34(1), 1-21, https://doi.org/10.1023/A:1014009426274.
+
+    Preparation: copied into this directory as an offline documentation asset.
+    The examples use the ``array1`` channel training image.
+
+strebelle_facies_resistivity_ti.npz
+    Source: derived from strebelle_channel_ti.npz.
+
+    License: MIT, inherited from the bundled GeoDataSets/Strebelle input above.
+
+    Preparation: contains a 250x250 Strebelle facies subset and a continuous
+    secondary variable prepared by smoothing the facies field and adding seeded
+    uniform noise.
+
+geone_continuous_texture.npz
+    Source: tiContinuous.txt, a notebook data file in randlab/geone.
+    https://github.com/randlab/geone/blob/6bb21e0bb23d69ccab8465eb958413c6eb8653dd/docs/source/notebooks/data/tiContinuous.txt
+
+    License reference: the geone repository license, copyright University of
+    Neuchâtel. A verbatim copy is in GEONE-LICENSE.txt.
+    https://github.com/randlab/geone/blob/6bb21e0bb23d69ccab8465eb958413c6eb8653dd/LICENSE
+
+    Preparation: read the 200x200 integer image in file order, reshape it in
+    C order, divide by 255 in float32, and store the result as float64.
+
+mpslib_fluvsim_5facies_crop.npz
+    Source: ti_fluvsim_250_250_100.dat in AUProbGeo/mpslib.
+    https://github.com/AUProbGeo/mpslib/blob/a47718fc0e2c7c6f3411de429e51f1267b5d7f7c/data/ti/ti_fluvsim_250_250_100.dat
+
+    License reference: LGPL-3.0, as published by the MPSlib repository.
+    A verbatim copy is in MPSLIB-LGPL-3.0.txt.
+    https://github.com/AUProbGeo/mpslib/blob/a47718fc0e2c7c6f3411de429e51f1267b5d7f7c/LICENSE
+
+    Preparation: read the GSLIB facies column from the 250x250x100 source
+    volume, reshape it in Fortran order, and store the crop
+    [110:230, 0:120, 10:70] as a compressed uint8 array.
+
+Generated documentation inputs
+------------------------------
+
+synthetic_channel_context_ti.npz
+    License: GSTools documentation/example license.
+
+    Preparation: generated as a 250x250 input from deterministic formulas for
+    a categorical channel field and a continuous context field. The context
+    variable is the normalized x-coordinate.
+
+synthetic_variation_ti.npz
+    License: GSTools documentation/example license.
+
+    Preparation: generated once as a 250x250 continuous multi-Gaussian field
+    with anisotropic spatial correlation, using an exponential covariance model
+    with ``len_scale=[35, 25]`` and ``seed=123``.
+
+Herten section S1: herten_s1_section.npz
+--------------------------------------
+Bayer, P.; Comunian, A.; Höyng, D.; Mariethoz, G. (2015), PANGAEA,
+https://doi.pangaea.de/10.1594/PANGAEA.844167. Dataset: CC BY 3.0 Unported.
+See HERTEN-CC-BY-3.0.txt for file-level attribution and supplied conversion
+provenance. This notice applies to the data, not to the repository's code.
