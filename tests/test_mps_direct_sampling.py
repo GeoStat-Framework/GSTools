@@ -4,7 +4,7 @@ import unittest
 import warnings
 
 import numpy as np
-from mps_fixtures import as_dict, ignoring
+from mps_fixtures import PARALLEL_SIDE, as_dict, ignoring, parallel_pos
 
 import gstools as gs
 from gstools import config as gs_config
@@ -19,15 +19,13 @@ from gstools.random.rng import RNG
 
 
 class TestParallelExecution(unittest.TestCase):
-    # GSTools-Core runs paths below 512 nodes serially: keep grids >= 24x24.
-
     def test_valid_values(self):
         rng = np.random.default_rng(0)
         data = rng.integers(0, 3, (20, 20))
         ti = TrainingImage(data, n_neighbors=4)
         ds = DirectSampling(MPSModel(ti, scan_fraction=0.2))
-        field = ds([np.arange(24, dtype=float)] * 2, seed=0, num_threads=2)
-        self.assertEqual(field.shape, (24, 24))
+        field = ds(parallel_pos(), seed=0, num_threads=2)
+        self.assertEqual(field.shape, (PARALLEL_SIDE, PARALLEL_SIDE))
         self.assertTrue(np.all(np.isin(field, [0, 1, 2])))
 
     def test_reproducible(self):
@@ -36,7 +34,7 @@ class TestParallelExecution(unittest.TestCase):
         data = rng.integers(0, 3, (20, 20))
         ti = TrainingImage(data, n_neighbors=4)
         ds = DirectSampling(MPSModel(ti, scan_fraction=0.2))
-        pos = [np.arange(24, dtype=float)] * 2
+        pos = parallel_pos()
         self.assertTrue(
             np.array_equal(
                 ds(pos, seed=7, num_threads=2), ds(pos, seed=7, num_threads=2)
@@ -49,7 +47,7 @@ class TestParallelExecution(unittest.TestCase):
         ti = TrainingImage(data, n_neighbors=4)
         ds = DirectSampling(MPSModel(ti, scan_fraction=0.2))
         ds.set_condition([[5.0], [5.0]], [2])
-        field = ds([np.arange(24, dtype=float)] * 2, seed=0, num_threads=2)
+        field = ds(parallel_pos(), seed=0, num_threads=2)
         self.assertEqual(field[5, 5], 2)
 
     def test_global_config(self):
@@ -57,7 +55,7 @@ class TestParallelExecution(unittest.TestCase):
         rng = np.random.default_rng(0)
         data = rng.integers(0, 3, (20, 20))
         ti = TrainingImage(data, n_neighbors=4)
-        pos = [np.arange(24, dtype=float)] * 2
+        pos = parallel_pos()
         old = gs_config.NUM_THREADS
         try:
             gs_config.NUM_THREADS = 2
@@ -66,7 +64,7 @@ class TestParallelExecution(unittest.TestCase):
             )
         finally:
             gs_config.NUM_THREADS = old
-        self.assertEqual(field.shape, (24, 24))
+        self.assertEqual(field.shape, (PARALLEL_SIDE, PARALLEL_SIDE))
         self.assertTrue(np.all(np.isin(field, [0, 1, 2])))
 
     def test_large_batches(self):
@@ -74,10 +72,10 @@ class TestParallelExecution(unittest.TestCase):
         rng = np.random.default_rng(1)
         data = rng.integers(0, 2, (30, 30))
         ti = TrainingImage(data, n_neighbors=2)
-        pos = [np.arange(24, dtype=float)] * 2
+        pos = parallel_pos()
         ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
         field = ds(pos, seed=42, num_threads=4)
-        self.assertEqual(field.shape, (24, 24))
+        self.assertEqual(field.shape, (PARALLEL_SIDE, PARALLEL_SIDE))
         self.assertTrue(np.all(np.isin(field, [0.0, 1.0])))
 
     def test_stress(self):
@@ -111,7 +109,7 @@ class TestParallelExecution(unittest.TestCase):
                 ]
             )
             ds = DirectSampling(MPSModel(ti, scan_fraction=0.3))
-            pos = [np.arange(24, dtype=float)] * 2
+            pos = parallel_pos()
             serial = ds(pos, seed=7, num_threads=1)
             parallel = ds(pos, seed=7, num_threads=4)
             for name, f_s, f_p in zip("ab", serial, parallel):
@@ -1959,7 +1957,7 @@ class TestExactCountsAndIntegers(unittest.TestCase):
             self.ds([np.arange(4.0)] * 2, num_threads=2.5)
 
     def test_zero_num_threads_matches_serial(self):
-        axes = [np.arange(24.0)] * 2
+        axes = parallel_pos()
         np.testing.assert_array_equal(
             self.ds(axes, seed=7, num_threads=0, store=False),
             self.ds(axes, seed=7, num_threads=1, store=False),

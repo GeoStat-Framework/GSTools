@@ -312,7 +312,8 @@ class Variable:
         elif self._distance.lower() != "l1":
             raise ValueError(
                 f"Variable {name!r}: distance={distance!r} only applies to "
-                "continuous variables; pass categorical=False."
+                "continuous variables (categorical=False); categorical "
+                "variables use 'l1'."
             )
         else:
             self._p_norm = None

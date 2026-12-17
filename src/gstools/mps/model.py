@@ -209,10 +209,6 @@ def _resolve_post(ti, zones, post):
             post_vars.append(var)
             continue
         label = f"post_processing overrides[{var.name!r}]"
-        if var.categorical and fields.get("distance", "l1") != "l1":
-            raise ValueError(
-                f"MPSModel: {label}: distance applies to continuous variables."
-            )
         try:
             new = var.replace(**fields)
         except ValueError as err:

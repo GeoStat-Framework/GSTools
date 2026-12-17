@@ -62,6 +62,7 @@ import platform
 import shutil
 import subprocess
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -145,14 +146,20 @@ def simulate_case(
         **geometry,
     )
     ds = gs.mps.DirectSampling(model)
-    raw = ds(
-        [np.arange(n, dtype=float) for n in shape],
-        seed=SEED,
-        path="random",
-        num_threads=threads,
-        post_process=False,
-        store=False,
-    )
+    with warnings.catch_warnings():
+        # Rotating the template maps some neighbour lags onto the same TI
+        # cell; those duplicates are dropped from the data event, as intended.
+        warnings.filterwarnings(
+            "ignore", "gstools.mps: anisotropy/rotation", RuntimeWarning
+        )
+        raw = ds(
+            [np.arange(n, dtype=float) for n in shape],
+            seed=SEED,
+            path="random",
+            num_threads=threads,
+            post_process=False,
+            store=False,
+        )
     return validate_field(raw, shape, np.unique(ti_data))
 
 
