@@ -45,6 +45,15 @@ class Zone:
         holding an integer zonation raster writes
         ``Zone(ti_k, where=(labels == k))``.
 
+    Raises
+    ------
+    TypeError
+        If ``ti`` is not a :class:`TrainingImage`.
+    ValueError
+        If ``where`` is an array that is not boolean. A callable is checked
+        when the simulation runs (it must return a boolean mask of the grid
+        shape).
+
     Examples
     --------
     >>> import numpy as np

@@ -181,7 +181,7 @@ class DirectSampling(Field):
     ----------
     model : MPSModel
         Algorithm configuration: training image, scan fraction, threshold,
-        conditioning weight, and boundary strategy. Neighbour count and
+        and conditioning weight. Neighbour count and
         maximum search radius live on each :class:`Variable` inside the
         :class:`TrainingImage`. Build one with
         ``MPSModel(ti, scan_fraction=…, threshold=…)``.
@@ -206,10 +206,45 @@ class DirectSampling(Field):
     are intended to give identical results across DS thread counts. This does
     not promise bitwise identity across platforms or algorithm releases.
 
+    Raises
+    ------
+    TypeError
+        If ``model`` is not an :class:`MPSModel` or ``seed`` is a bool or
+        string.
+    ValueError
+        If ``seed`` is fractional or negative, a variable name of a
+        multivariate TI collides with an attribute of the instance, or a
+        ``mean``, ``normalizer`` or ``trend`` mapping names a variable that
+        is not a continuous variable of the TI.
+
     See Also
     --------
     MPSModel : holds the algorithm parameters.
     TrainingImage : training data holder.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import gstools as gs
+    >>> ti = gs.mps.TrainingImage(np.indices((20, 20)).sum(axis=0) % 3.0)
+    >>> model = gs.mps.MPSModel(ti, scan_fraction=0.5, threshold=0.05)
+    >>> dsim = gs.mps.DirectSampling(model, seed=42)
+    >>> field = dsim([np.arange(10.), np.arange(10.)])
+    >>> field.shape
+    (10, 10)
+
+    Per-variable mean for a two-variable training image:
+
+    >>> ti2 = gs.mps.TrainingImage(
+    ...     [gs.mps.Variable("a", ti.variable().data, categorical=False),
+    ...      gs.mps.Variable("b", ti.variable().data, categorical=False)]
+    ... )
+    >>> dsim = gs.mps.DirectSampling(
+    ...     gs.mps.MPSModel(ti2, scan_fraction=0.5), mean={"a": 10.0}
+    ... )
+    >>> a, b = dsim([np.arange(10.), np.arange(10.)], seed=1)
+    >>> bool(a.min() >= 10.0 and b.max() < 10.0)
+    True
     """
 
     default_field_names = ["field"]
@@ -912,11 +947,6 @@ class DirectSampling(Field):
         return self._collapse_per_var("cond_weight")
 
     @property
-    def boundary(self):
-        """:class:`str`: Search-window strategy. Read-only; set on the MPSModel."""
-        return self._mps_model.boundary
-
-    @property
     def max_radius(self):
         """:class:`float` or :any:`None` or :class:`dict`: Euclidean neighbour cap (scalar if all equal).
 
@@ -944,8 +974,7 @@ class DirectSampling(Field):
             f"DirectSampling(dim={self.dim}, ",
             f"n_neighbors={self.n_neighbors}, ",
             f"scan_fraction={self.scan_fraction}, ",
-            f"threshold={self.threshold}, ",
-            f"boundary={self.boundary!r}",
+            f"threshold={self.threshold}",
         ]
         if self._mps_model.rotation is not None:
             parts.append(f", rotation={self._mps_model.rotation!r}")

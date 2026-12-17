@@ -28,7 +28,7 @@ def _ti(**kw):
 # the scan kernel has separate numerical reference tests.
 
 
-_ORACLE_KW = dict(threshold=None, scan_fraction=1.0, boundary="partial")
+_ORACLE_KW = dict(threshold=None, scan_fraction=1.0)
 
 
 def _cont_ti():

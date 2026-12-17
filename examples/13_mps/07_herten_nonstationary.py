@@ -142,7 +142,6 @@ def simulate_case(
         threshold=THRESHOLD,
         scan_path="random",
         post_processing=gs.mps.PostProcessing(1),
-        boundary="partial",
         **geometry,
     )
     ds = gs.mps.DirectSampling(model)
@@ -245,7 +244,6 @@ def regenerate(output, threads=2):
             "path": "random",
             "post_processing": 1,
             "cleanup_controls": "inherited defaults",
-            "boundary": "partial",
             "scale": None,
             "rotation_degrees": [0.0, -12.0],
         },

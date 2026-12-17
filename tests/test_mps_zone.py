@@ -82,14 +82,14 @@ class TestZonatedSimulation(unittest.TestCase):
         ti_b = gs.mps.TrainingImage(
             rng.integers(10, 13, (15, 15)), n_neighbors=4
         )
-        gx, _ = np.meshgrid(np.arange(8), np.arange(8), indexing="ij")
+        gx, _ = np.meshgrid(np.arange(24), np.arange(24), indexing="ij")
         model = MPSModel(
             ti_a,
             scan_fraction=0.5,
             rotation=np.pi / 6,
-            zones=[gs.mps.Zone(ti_b, where=(gx >= 4))],
+            zones=[gs.mps.Zone(ti_b, where=(gx >= 12))],
         )
-        pos = [np.arange(8, dtype=float)] * 2
+        pos = [np.arange(24, dtype=float)] * 2  # 576 nodes > 512 cutoff
         with ignoring(RuntimeWarning):  # lag collapse under the rotation
             f1 = gs.mps.DirectSampling(model)(pos, seed=5, num_threads=1)
             f4 = gs.mps.DirectSampling(model)(pos, seed=5, num_threads=4)
