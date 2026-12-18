@@ -10,6 +10,7 @@ The following classes are provided
 """
 
 import collections
+import warnings
 
 import numpy as np
 import scipy.linalg as spl
@@ -150,6 +151,7 @@ class Krige(Field):
       neighbors (flat terrain) and another one at the target. The data then
       hold no information on how the field changes with the drift.
       Both cases are given in the statistics (``"n_without_drift"``).
+      Without ``return_stats=True``, a warning gives their number.
 
     * Multiple fields can be kriged at once with 2D ``cond_val`` of shape
       ``(field_no, cond_no)``, where nan marks a missing value in that field
@@ -331,6 +333,15 @@ class Krige(Field):
             field, krige_var, stats = self._krige_local(
                 iso_pos, ext_drift, return_var, min_neighbors, num_threads
             )
+            if stats["n_without_drift"] and not return_stats:
+                warnings.warn(
+                    f"{self.name}: drift terms were dropped for "
+                    f"{stats['n_without_drift']} of {field.size} values "
+                    "(too few neighbors or a drift that contradicts the "
+                    "drift at the neighbors, e.g. the same value at all "
+                    "neighbors). Use return_stats=True for details.",
+                    stacklevel=2,
+                )
         # set constant mean if present and wanted
         elif only_mean and self.drift_no == 0:
             field[...] = self.get_mean(post_process=False)

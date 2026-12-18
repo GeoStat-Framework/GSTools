@@ -4,6 +4,7 @@ kriging classes with a given local_radius. It mirrors test_krige.py.
 """
 
 import unittest
+import warnings
 from unittest import mock
 
 import meshio
@@ -525,6 +526,30 @@ class TestLocalKrige(unittest.TestCase):
         )
         self.assertEqual(field[2], ordinary(target, **kw)[2])
         self.assertEqual(stats["n_without_drift"], 1)
+
+    def test_dropped_drift_warns(self):
+        rng = np.random.RandomState(4)
+        x, y = rng.uniform(0, 10, (2, 15))
+        val = 50 + 2 * x + rng.normal(0, 0.3, 15)
+        model = gs.Exponential(dim=2, var=0.1, len_scale=2, nugget=0.01)
+        ext = gs.krige.ExtDrift(
+            model, (x, y), val, np.full(15, 100.0), local_radius=50
+        )
+        target = ([5.0, 5.0, 5.0], [5.0, 5.0, 5.0])
+        # one warning per call with the number of values
+        msg = "drift terms were dropped for 2 of 3 values"
+        with self.assertWarnsRegex(UserWarning, msg):
+            ext(target, ext_drift=[100.0, 200.0, 300.0])
+        # multiple fields: counted per value
+        ext.set_condition((x, y), [val, val + 1], np.full(15, 100.0))
+        msg = "drift terms were dropped for 4 of 6 values"
+        with self.assertWarnsRegex(UserWarning, msg):
+            ext(target, ext_drift=[100.0, 200.0, 300.0])
+        # no warning with return_stats or if no drift is dropped
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ext(target, ext_drift=[100.0, 200.0, 300.0], return_stats=True)
+            ext(target, ext_drift=[100.0, 100.0, 100.0])
 
     def test_mesh_return_stats(self):
         # two cell blocks to check the splitting of the centroids as well

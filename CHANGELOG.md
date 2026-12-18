@@ -45,7 +45,8 @@ All notable changes to **GSTools** will be documented in this file.
   - 2D `cond_val` of shape `(field_no, cond_no)` kriges multiple fields at once, nan marks a missing value in one field only;
     kriging weights are reused for all fields with the same neighbors, the results are not stored by default
   - new call keywords `min_neighbors`, `num_threads` and `return_stats`; `return_var=False` skips the variance
-  - drift terms are dropped where too few neighbors or a contradicting drift (e.g. flat terrain) can't determine them
+  - drift terms are dropped where too few neighbors or a contradicting drift (e.g. flat terrain) can't determine them,
+    with a warning giving their number
   - `get_mean`, `only_mean` and `chunk_size` are not available in local mode
   - new class attribute `Krige.supports_local` (`False` for `CollocatedCokriging`)
   - `Krige.set_condition` keeps the previous conditions if the given arguments are wrong
