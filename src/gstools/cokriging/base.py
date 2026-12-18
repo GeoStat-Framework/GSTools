@@ -103,6 +103,9 @@ class CollocatedCokriging(Krige):
        Springer, Berlin, 2003.
     """
 
+    # _summate needs the full kriging matrix
+    supports_local = False
+
     def __init__(
         self,
         correlogram,

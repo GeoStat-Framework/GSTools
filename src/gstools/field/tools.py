@@ -158,6 +158,17 @@ def generate_on_mesh(
             f"Field.mesh: need at least {f_cls.dim} direction(s), "
             f"got '{direction}'"
         )
+    # multiple kriging fields have an additional axis, that doesn't fit to the
+    # data of a mesh (for ogs5py the fields are only returned, not stored)
+    is_ogs_mesh = has_ogs5py and isinstance(mesh, ogs.MSH)
+    if getattr(f_cls, "is_multi", False) and not is_ogs_mesh:
+        raise ValueError(
+            f"{f_cls.name}.mesh: multiple fields (2D cond_val) can't be "
+            "stored in a mesh. Please calculate them with "
+            "field = krige.unstructured(points, return_var=False) and add "
+            "them to the mesh one by one, "
+            "e.g.: mesh.point_data['field_0'] = field[0]"
+        )
     # convert pyvista mesh
     if has_pyvista and pv.is_pyvista_dataset(mesh):
         if points == "centroids":
@@ -166,13 +177,11 @@ def generate_on_mesh(
             pnts = mesh.points.T[select]
         out = f_cls.unstructured(pos=pnts, **kwargs)
         # Deal with the output
-        fields = [out] if isinstance(out, np.ndarray) else out
-        if f_cls.value_type == "vector":
-            fields = [f.T for f in fields]
+        fields = _get_mesh_fields(f_cls, out)
         for f_name, field in zip(_names(name, len(fields)), fields):
             mesh[f_name] = field
     # convert ogs5py mesh
-    elif has_ogs5py and isinstance(mesh, ogs.MSH):
+    elif is_ogs_mesh:
         if points == "centroids":
             pnts = mesh.centroids_flat.T[select]
         else:
@@ -196,9 +205,7 @@ def generate_on_mesh(
             # generate pos for __call__
             pnts = pnts.T[select]
             out = f_cls.unstructured(pos=pnts, **kwargs)
-            fields = [out] if isinstance(out, np.ndarray) else out
-            if f_cls.value_type == "vector":
-                fields = [f.T for f in fields]
+            fields = _get_mesh_fields(f_cls, out)
             f_lists = []
             for field in fields:
                 f_list = []
@@ -209,14 +216,22 @@ def generate_on_mesh(
                 mesh.cell_data[f_name] = f_list
         else:
             out = f_cls.unstructured(pos=mesh.points.T[select], **kwargs)
-            fields = [out] if isinstance(out, np.ndarray) else out
-            if f_cls.value_type == "vector":
-                fields = [f.T for f in fields]
+            fields = _get_mesh_fields(f_cls, out)
             for f_name, field in zip(_names(name, len(fields)), fields):
                 mesh.point_data[f_name] = field
     else:
         raise ValueError("Field.mesh: Unknown mesh format!")
     return out
+
+
+def _get_mesh_fields(f_cls, out):
+    """Get all fields from the output of a field call to store in a mesh."""
+    fields = [out] if isinstance(out, np.ndarray) else out
+    # the statistics of local kriging (return_stats=True) are not a field
+    fields = [field for field in fields if not isinstance(field, dict)]
+    if f_cls.value_type == "vector":
+        fields = [field.T for field in fields]
+    return fields
 
 
 def _names(name, cnt):

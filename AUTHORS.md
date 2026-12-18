@@ -18,3 +18,4 @@ and was created by following people.
 - Evan Ricketts, GithHub [@EJRicketts](https://github.com/EJRicketts)
 - Niklas Abele, GitHub: [@n0228a](https://github.com/n0228a)
 - Jeisson Leal, GitHub: [@jeilealr](https://github.com/jeilealr)
+- Stefan Klotz, Github: [@nafetsk](https://github.com/nafetsk)

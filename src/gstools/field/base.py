@@ -296,7 +296,9 @@ class Field:
             return (pos, self.field_shape) + info * info_ret
         return (self.model.isometrize(pos), self.field_shape) + info * info_ret
 
-    def post_field(self, field, name="field", process=True, save=True):
+    def post_field(
+        self, field, name="field", process=True, save=True, stacked=False
+    ):
         """
         Postprocessing field values.
 
@@ -313,6 +315,9 @@ class Field:
         save : :class:`bool`, optional
             Whether to store the field under the given name.
             The default is True.
+        stacked : :class:`bool`, optional
+            Whether multiple fields are given, stacked along the first axis.
+            The default is False.
 
         Returns
         -------
@@ -321,7 +326,10 @@ class Field:
         """
         if self.field_shape is None:
             raise ValueError("post_field: no 'field_shape' present.")
-        field = np.asarray(field, dtype=np.double).reshape(self.field_shape)
+        shape = tuple(self.field_shape)
+        if stacked:
+            shape = (len(field),) + shape
+        field = np.asarray(field, dtype=np.double).reshape(shape)
         if process:
             field = apply_mean_norm_trend(
                 pos=self.pos,
@@ -332,7 +340,7 @@ class Field:
                 normalizer=self.normalizer,
                 trend=self.trend,
                 check_shape=False,
-                stacked=False,
+                stacked=stacked,
             )
         if save:
             name = str(name)
@@ -388,6 +396,20 @@ class Field:
             self, method, field=field, store=store, process=process, **kwargs
         )
 
+    def _check_single(self, field, method):
+        """Check that a stored field doesn't hold multiple stacked fields."""
+        if field not in self.field_names:
+            return  # missing fields are handled by the calling method
+        shape = np.shape(self[field])
+        if shape[1:] == tuple(self.field_shape):
+            raise ValueError(
+                f"{self.name}.{method}: '{field}' holds multiple fields "
+                f"(shape {shape}), but only a single one is supported. "
+                "Please store one of them under its own name first, e.g.: "
+                f"krige.post_field(krige['{field}'][0], '{field}_0', "
+                "process=False)"
+            )
+
     def to_pyvista(
         self, field_select="field", fieldname="field"
     ):  # pragma: no cover
@@ -402,6 +424,7 @@ class Field:
         fieldname : :class:`str`, optional
             Name of the field in the VTK file. Default: "field"
         """
+        self._check_single(field_select, "to_pyvista")
         grid = to_vtk_helper(
             self, filename=None, field_select=field_select, fieldname=fieldname
         )
@@ -426,6 +449,7 @@ class Field:
         """
         if not isinstance(filename, str):
             raise TypeError("Please use a string filename.")
+        self._check_single(field_select, "vtk_export")
         return to_vtk_helper(
             self,
             filename=filename,
@@ -453,6 +477,7 @@ class Field:
         **kwargs
             Forwarded to the plotting routine.
         """
+        self._check_single(field, "plot")
         # just import if needed; matplotlib is not required by setup
         from gstools.field.plot import plot_field, plot_vec_field
 
