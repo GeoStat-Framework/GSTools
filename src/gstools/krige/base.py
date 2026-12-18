@@ -145,6 +145,12 @@ class Krige(Field):
 
           n_neighbors <= unbiased + drift_no   ->   no drift terms
 
+      The same applies if the drift at the target contradicts the drift at
+      the neighbors, e.g. for an external drift with the same value at all
+      neighbors (flat terrain) and another one at the target. The data then
+      hold no information on how the field changes with the drift.
+      Both cases are given in the statistics (``"n_without_drift"``).
+
     * Multiple fields can be kriged at once with 2D ``cond_val`` of shape
       ``(field_no, cond_no)``, where nan marks a missing value in that field
       only. The results then have the shape ``(field_no, *field_shape)``.
@@ -307,8 +313,9 @@ class Krige(Field):
             number of solved systems (``n_solves``), reused weights
             (``n_hits_last``, ``n_hits_hash``), values set to nan because of
             too few neighbors or an unknown drift at the target point
-            (``n_skipped``), values without drift terms
-            (``n_without_drift``) and the most neighbor patterns of one
+            (``n_skipped``), values without drift terms because of too few
+            neighbors or a contradicting drift (``n_without_drift``)
+            and the most neighbor patterns of one
             target point (``max_masks_per_target``).
         """
         self._check_call_args(

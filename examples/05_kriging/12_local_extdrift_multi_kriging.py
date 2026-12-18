@@ -92,7 +92,8 @@ print(field.shape)
 # All others reused weights of the field before (``n_hits_last``)
 # or of an earlier field with the same neighbor pattern (``n_hits_hash``).
 # ``n_skipped`` counts values that were set to nan, ``n_without_drift``
-# values with too few neighbors to estimate the drift.
+# values with too few neighbors to estimate the drift or with a drift that
+# contradicts the neighbors (e.g. the same elevation at all neighbors).
 
 print(f"kriged values: {field.size}")
 for key, value in stats.items():

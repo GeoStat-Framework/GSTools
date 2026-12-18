@@ -21,7 +21,7 @@ class TestLocalKrige(unittest.TestCase):
     def setUp(self):
         # GSTools-Core's local kriging currently only supports these
         # covariance models (see krige.local._cov_model_to_core)
-        self.cov_models = [gs.Gaussian, gs.Exponential]
+        self.cov_models = [gs.Gaussian, gs.Exponential, gs.Spherical]
         self.dims = range(1, 4)
         self.data = np.array(
             [
@@ -475,6 +475,60 @@ class TestLocalKrige(unittest.TestCase):
             gs.IntrinsicCollocated,
         ]:
             self.assertFalse(cls._supports_local)
+
+    def test_gaussian_without_nugget(self):
+        # Gaussian model without nugget and stations 1e-9 apart: the local
+        # systems are singular, so the solver falls back to the SVD. As the
+        # pseudo-inverse of global kriging, it gives the same result as
+        # global kriging, and as its cutoff is relative, the same result
+        # for every unit of the data (global kriging isn't unit-independent).
+        rng = np.random.RandomState(5)
+        pos, target = rng.uniform(0, 10, (2, 40)), rng.uniform(0, 10, (2, 30))
+        pos = np.concatenate([pos, pos[:, :5] + 1e-9], axis=1)
+        val = gs.SRF(gs.Gaussian(dim=2, len_scale=3), seed=2)(pos)
+        for cls in [gs.krige.Simple, gs.krige.Ordinary]:
+            model = gs.Gaussian(dim=2, len_scale=3)
+            ref = cls(model, pos, val)(target, return_var=False)
+            for var in [1.0, 1e-8, 1e-4, 1e4, 1e8]:
+                model = gs.Gaussian(dim=2, var=var, len_scale=3)
+                krige = cls(model, pos, val * np.sqrt(var), local_radius=100)
+                field = krige(target, return_var=False) / np.sqrt(var)
+                with self.subTest(cls=cls.__name__, var=var):
+                    np.testing.assert_allclose(field, ref, atol=1e-8)
+
+    def test_contradicting_drift_is_dropped(self):
+        rng = np.random.RandomState(4)
+        x, y = rng.uniform(0, 10, (2, 15))
+        val = 50 + 2 * x + rng.normal(0, 0.3, 15)
+        model = gs.Exponential(dim=2, var=0.1, len_scale=2, nugget=0.01)
+        kw = dict(return_var=False)
+        # external drift: the same elevation at all neighbors, the second
+        # target is at another elevation
+        ext = gs.krige.ExtDrift(
+            model, (x, y), val, np.full(15, 100.0), local_radius=50
+        )
+        ordinary = gs.krige.Ordinary(model, (x, y), val, local_radius=50)
+        target = ([5.0, 5.0], [5.0, 5.0])
+        field, stats = ext(
+            target, ext_drift=[100.0, 200.0], return_stats=True, **kw
+        )
+        np.testing.assert_allclose(field, ordinary(target, **kw), atol=1e-8)
+        self.assertEqual(stats["n_without_drift"], 1)
+        # linear drift with all neighbors on the line y = 5: kept for targets
+        # on the line, dropped off the line
+        pos = (x, np.full(15, 5.0))
+        uni = gs.krige.Universal(model, pos, val, "linear", local_radius=50)
+        only_x = gs.krige.Universal(
+            model, pos, val, [lambda x, y: x], local_radius=50
+        )
+        ordinary.set_condition(pos, val)
+        target = ([4.0, 12.0, 4.0], [5.0, 5.0, 6.0])
+        field, stats = uni(target, return_stats=True, **kw)
+        np.testing.assert_allclose(
+            field[:2], only_x(target, **kw)[:2], atol=1e-8
+        )
+        self.assertEqual(field[2], ordinary(target, **kw)[2])
+        self.assertEqual(stats["n_without_drift"], 1)
 
     def test_mesh_return_stats(self):
         # two cell blocks to check the splitting of the centroids as well

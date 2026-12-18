@@ -46,7 +46,8 @@ All notable changes to **GSTools** will be documented in this file.
     nan marks a missing value in one field only, and the kriging weights are reused for all fields with the same neighbors
   - new keywords for calling a local kriging instance: `min_neighbors` (fewer neighbors result in nan),
     `num_threads` and `return_stats` (number of solved systems, reused weights and skipped values)
-  - all drift terms are dropped for target points with too few neighbors to estimate them
+  - all drift terms are dropped for target points with too few neighbors to estimate them,
+    or with a drift that contradicts the drift at the neighbors (e.g. the same elevation at all neighbors, another one at the target)
   - `return_var=False` skips the calculation of the kriging variance
   - `get_mean`, `only_mean` and `chunk_size` are not available in local mode
   - subclasses of `Krige` have to opt in to local kriging with `_supports_local = True`, so `CollocatedCokriging` stays global
