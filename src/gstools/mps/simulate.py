@@ -259,7 +259,6 @@ class _DirectSamplingEngine:
         self.dim = len(sim_shape)
         self.threshold = 0.0 if model.threshold is None else model.threshold
         self.scan_fraction = model.scan_fraction
-        self.boundary = model.boundary
         self.random_scan = model.scan_path == "random"
         # An exact identity transform must select the same events as no
         # transform. The transformed route reduces events geometrically to fit
@@ -491,7 +490,7 @@ class _DirectSamplingEngine:
             "threshold": self.threshold,
             "scan_fraction": scan_fraction,
             "random_scan": self.random_scan,
-            "partial_boundary": self.boundary == "partial",
+            "partial_boundary": False,
             "num_threads": n_threads,
         }
 
@@ -507,10 +506,9 @@ class _DirectSamplingEngine:
         )
         if strict_fallbacks:
             warnings.warn(
-                "gstools.mps: boundary='strict' could not fit the full data "
-                "event inside the TI; falling back to partial mode (dropping "
-                "the furthest neighbour(s)). Ensure the TI is at least as "
-                "large as the data event extent to enforce strict mode.",
+                "gstools.mps: the full data event does not fit inside the "
+                "TI; dropping the furthest neighbour(s). Use a TI at least "
+                "as large as the data event extent to keep them.",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -549,9 +547,9 @@ class _DirectSamplingEngine:
         )
         if strict_fallbacks:
             warnings.warn(
-                "gstools.mps: boundary='strict' could not fit the full data "
-                "event inside the TI during a post-processing pass; falling "
-                "back to partial mode (dropping the furthest neighbour(s)).",
+                "gstools.mps: the full data event does not fit inside the "
+                "TI during a post-processing pass; dropping the furthest "
+                "neighbour(s).",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -621,7 +619,6 @@ def ds_simulate(
     rng_path,
     rng_nodes,
     conditions=None,
-    boundary="strict",
     num_threads=None,
     rotation_map=None,
     scale_map=None,
@@ -695,8 +692,6 @@ def ds_simulate(
         excluded as simulation targets and neighbors in the main run and
         cleanup passes. Conditions on inactive cells raise ``ValueError``.
         ``None`` uses the full rectangular domain.
-    boundary : str, optional
-        ``"strict"`` (default) or ``"partial"`` search-window strategy.
     num_threads : int or None, optional
         ``None`` falls back to ``config.NUM_THREADS``. If both are unset,
         Core uses the current Rayon pool, as it does for a count of 0. A
@@ -761,7 +756,6 @@ def ds_simulate(
         training_image,
         threshold=threshold,
         scan_fraction=scan_fraction,
-        boundary=boundary,
         scan_path=scan_path,
         zones=zones,
         post_processing=post if passes else None,

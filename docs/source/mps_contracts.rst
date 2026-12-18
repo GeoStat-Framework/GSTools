@@ -159,4 +159,4 @@ such continuous values centered and rescaled.
 
 Counts have to be non-boolean integers, and neighbor counts positive.
 ``PostProcessing.passes`` has to be at least one, and ``post_processing=None``
-disables cleanup. Radii below one are valid, in grid-index units.
+disables cleanup. Radii are in grid-index units and have to be at least one.

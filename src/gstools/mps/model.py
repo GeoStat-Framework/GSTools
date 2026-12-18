@@ -17,7 +17,6 @@ from gstools.tools.geometric import no_of_angles
 
 __all__ = ["MPSModel", "PostProcessing"]
 
-_VALID_BOUNDARY = ("strict", "partial")
 _VALID_SCAN_PATH = ("sequential", "random")
 
 
@@ -31,16 +30,6 @@ def _validate_active_mask(value):
             "MPSModel: active_mask must be a boolean array or None"
         )
     return arr.copy()
-
-
-def _validate_boundary(value):
-    """Validate boundary; return normalized value or raise ValueError."""
-    if value not in _VALID_BOUNDARY:
-        raise ValueError(
-            f"MPSModel: boundary must be one of {_VALID_BOUNDARY!r}, "
-            f"got {value!r}"
-        )
-    return value
 
 
 def _validate_scan_path(value):
@@ -220,10 +209,6 @@ def _resolve_post(ti, zones, post):
             post_vars.append(var)
             continue
         label = f"post_processing overrides[{var.name!r}]"
-        if var.categorical and fields.get("distance", "l1") != "l1":
-            raise ValueError(
-                f"MPSModel: {label}: distance applies to continuous variables."
-            )
         try:
             new = var.replace(**fields)
         except ValueError as err:
@@ -334,8 +319,6 @@ class MPSModel:
         candidates go to the first one in scan order, which is uniformly
         random among them only for ``"random"``. Default: ``"sequential"``.
 
-    boundary : str, optional
-        Strict or partial training-image window handling.
     active_mask : array of bool, optional
         Active simulation cells. Its shape is checked against the grid.
 
@@ -385,7 +368,6 @@ class MPSModel:
         zones=None,
         post_processing=None,
         scan_path="sequential",
-        boundary="strict",
         active_mask=None,
     ):
         ti = _validate_ti(ti)
@@ -394,7 +376,6 @@ class MPSModel:
         self._rotation = _validate_rotation(rotation, ti.ndim)
         self._scale = _validate_scale(scale, ti.ndim)
         self._scan_path = _validate_scan_path(scan_path)
-        self.boundary = boundary
         self.active_mask = active_mask
         self._update(
             ti=ti,
@@ -524,15 +505,6 @@ class MPSModel:
         self._scale = _validate_scale(value, self._ti.ndim)
 
     @property
-    def boundary(self):
-        """:class:`str`: Search-window boundary strategy (``"strict"`` or ``"partial"``)."""
-        return self._boundary
-
-    @boundary.setter
-    def boundary(self, value):
-        self._boundary = _validate_boundary(value)
-
-    @property
     def active_mask(self):
         """Boolean array or None: True cells are eligible for simulation.
 
@@ -562,7 +534,6 @@ class MPSModel:
             scan_fraction=1.0,
             threshold=None,
             scan_path="sequential",
-            boundary="strict",
         )
         for name, default in defaults.items():
             val = getattr(self, f"_{name}")

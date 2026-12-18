@@ -116,20 +116,8 @@ class TestDirectSampling(unittest.TestCase):
         self.assertAlmostEqual(field[2, 3], 0.0)
         self.assertAlmostEqual(field[5, 5], 1.0)
 
-    def test_boundary_partial(self):
-        ds = DirectSampling(
-            MPSModel(
-                self.ti2d,
-                scan_fraction=1.0,
-                boundary="partial",
-            )
-        )
-        field = ds([self.x2d, self.y2d], seed=42)
-        self.assertEqual(field.shape, (6, 6))
-        self.assertFalse(np.any(np.isnan(field)))
-
-    def test_boundary_partial_collapse_recovers(self):
-        # TI far smaller than lag span → partial mode must recover, not raise
+    def test_ti_smaller_than_lag_span_recovers(self):
+        # TI far smaller than lag span → drop neighbours and recover, not raise
         ti_tiny = TrainingImage(
             np.random.default_rng(0).random((3, 3)),
             categorical=False,
@@ -139,10 +127,10 @@ class TestDirectSampling(unittest.TestCase):
             MPSModel(
                 ti_tiny,
                 scan_fraction=1.0,
-                boundary="partial",
             )
         )
-        field = ds([np.arange(30, dtype=float)] * 2, seed=1)
+        with self.assertWarnsRegex(RuntimeWarning, "does not fit"):
+            field = ds([np.arange(30, dtype=float)] * 2, seed=1)
         self.assertEqual(field.shape, (30, 30))
         self.assertFalse(np.any(np.isnan(field)))
 
@@ -195,8 +183,6 @@ class TestDirectSampling(unittest.TestCase):
         with self.assertRaises(AttributeError):
             ds.scan_fraction = 0.5
         with self.assertRaises(AttributeError):
-            ds.boundary = "partial"
-        with self.assertRaises(AttributeError):
             ds.n_neighbors = 4
         with self.assertRaises(AttributeError):
             ds.max_radius = 5.0
@@ -216,22 +202,6 @@ class TestMultivariateDirectSampling(unittest.TestCase):
         self.assertEqual(as_dict(ds, field)["a"].shape, (4, 4, 4))
         self.assertFalse(np.any(np.isnan(as_dict(ds, field)["a"])))
         self.assertFalse(np.any(np.isnan(as_dict(ds, field)["b"])))
-
-    def test_partial_boundary_runs(self):
-        rng = np.random.default_rng(11)
-        ti = TrainingImage(
-            [
-                Variable("a", rng.integers(0, 2, (20, 20))),
-                Variable("b", rng.integers(0, 2, (20, 20))),
-            ]
-        )
-        ds = DirectSampling(
-            MPSModel(ti, scan_fraction=0.3, boundary="partial")
-        )
-        field = ds([np.arange(8, dtype=float)] * 2, seed=2)
-        self.assertFalse(np.any(np.isnan(as_dict(ds, field)["a"])))
-        self.assertFalse(np.any(np.isnan(as_dict(ds, field)["b"])))
-        self.assertTrue(np.all(np.isin(as_dict(ds, field)["a"], [0, 1])))
 
     def test_ds_mode_threshold(self):
         rng = np.random.default_rng(12)
@@ -290,11 +260,6 @@ class TestNonstationarity(unittest.TestCase):
         ds, _ = self._make_ds(rotation=np.pi / 6, scale=[1.0, 0.5])
         field = ds([np.arange(8, dtype=float)] * 2, seed=2)
         self.assertEqual(field.shape, (8, 8))
-        self.assertTrue(np.all(np.isin(field, [0, 1, 2])))
-
-    def test_partial_boundary_runs(self):
-        ds, _ = self._make_ds(boundary="partial", rotation=np.pi / 4)
-        field = ds([np.arange(8, dtype=float)] * 2, seed=0)
         self.assertTrue(np.all(np.isin(field, [0, 1, 2])))
 
 
