@@ -155,15 +155,15 @@ class Krige(Field):
       ``(field_no, cond_no)``, where nan marks a missing value in that field
       only. The results then have the shape ``(field_no, *field_shape)``.
       Kriging weights are reused for all fields with the same neighbors.
+      The results are not stored by default (see ``store`` in
+      :any:`Krige.__call__`).
       Fitting a normalizer or variogram is not possible in this case.
     * :any:`Krige.get_mean`, ``only_mean`` and ``chunk_size`` are not
       available.
 
     Local kriging skips the global kriging routines (kriging matrix and
-    vectors, summation). Subclasses of :any:`Krige` could depend on them, so
-    they have to opt in to local kriging by setting ``_supports_local = True``
-    in their class body. This flag is not inherited: every subclass has to
-    set it itself, otherwise only global kriging is available.
+    vectors, summation). Subclasses that override them have to set
+    ``supports_local = False``.
 
     References
     ----------
@@ -178,17 +178,8 @@ class Krige(Field):
     default_field_names = ["field", "krige_var", "mean_field"]
     """:class:`list`: Default field names."""
 
-    # Local kriging skips the global kriging routines (matrix, vectors,
-    # summation). Subclasses could depend on them, so a subclass has to opt
-    # in to local kriging by setting `_supports_local = True` in its class
-    # body. The flag is NOT inherited (see __init_subclass__).
-    _supports_local = True
-
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-        # opt-in per class: only an explicit setting in the class body counts
-        # cls.__dict__ are only the attributes defined in the class body, not inherited ones
-        cls._supports_local = cls.__dict__.get("_supports_local", False)
+    supports_local = True
+    """:class:`bool`: Whether local kriging (``local_radius``) is supported."""
 
     def __init__(
         self,
@@ -247,7 +238,7 @@ class Krige(Field):
         only_mean=False,
         return_var=True,
         post_process=True,
-        store=True,
+        store=None,
         *,
         min_neighbors=1,
         num_threads=None,
@@ -260,7 +251,8 @@ class Krige(Field):
         The error variance is saved as `self.krige_var` and is also returned.
 
         For multiple fields (2D conditioning values in local kriging), the
-        results have the shape ``(field_no, *field_shape)``.
+        results have the shape ``(field_no, *field_shape)``. They are only
+        returned and not stored, unless ``store`` is given.
 
         Parameters
         ----------
@@ -288,8 +280,9 @@ class Krige(Field):
         store : :class:`str` or :class:`bool` or :class:`list`, optional
             Whether to store kriging fields (True/False) with default name
             or with specified names.
-            The default is :any:`True` for default names
-            ["field", "krige_var"] or "mean_field" if `only_mean=True`.
+            The default is :any:`None`: :any:`True` for default names
+            ["field", "krige_var"] or "mean_field" if `only_mean=True`,
+            but :any:`False` for multiple fields to save memory.
         min_neighbors : :class:`int`, optional
             Target points with fewer neighbors are set to nan.
             Only for local kriging.
@@ -324,6 +317,8 @@ class Krige(Field):
         return_var &= not only_mean  # don't return variance when calc. mean
         fld_cnt = 2 if return_var else 1
         default = self.default_field_names[2] if only_mean else None
+        if store is None:  # multiple fields could need a lot of memory
+            store = not self.is_multi
         name, save = self.get_store_config(store, default, fld_cnt)
 
         iso_pos, shape = self.pre_pos(pos, mesh_type)
@@ -863,11 +858,9 @@ class Krige(Field):
                     "Krige: multiple fields (2D cond_val) need a local_radius."
                 )
         else:
-            if not self._supports_local:
+            if not self.supports_local:
                 raise NotImplementedError(
-                    f"{self.name}: local kriging is not supported. "
-                    "Subclasses of Krige have to set "
-                    "'_supports_local = True' to enable it."
+                    f"{self.name}: local kriging is not supported."
                 )
             value = float(value)
             if not (np.isfinite(value) and value > 0):

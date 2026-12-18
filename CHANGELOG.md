@@ -38,25 +38,20 @@ All notable changes to **GSTools** will be documented in this file.
   - post-processing passes configured with `PostProcessing`, which can override search settings for the passes
   - gallery of examples (`examples/13_mps`) with saved results
 
-  - add local kriging and kriging of multiple fields at once [#421](https://github.com/GeoStat-Framework/GSTools/pull/421)
-  - new keyword `local_radius` for `Krige`, `Simple`, `Ordinary`, `Universal`, `ExtDrift` and `Detrended`:
-    only the conditioning points within this radius (isotropic distance of the model) are used for each target point
-  - computed by the Rust backend (GSTools-Core 1.4), which supports the `Gaussian`, `Exponential` and `Spherical` models
-  - `cond_val` can be 2D with shape `(field_no, cond_no)` to krige multiple fields with the same conditioning positions at once;
-    nan marks a missing value in one field only, and the kriging weights are reused for all fields with the same neighbors
-  - new keywords for calling a local kriging instance: `min_neighbors` (fewer neighbors result in nan),
-    `num_threads` and `return_stats` (number of solved systems, reused weights and skipped values)
-  - all drift terms are dropped for target points with too few neighbors to estimate them,
-    or with a drift that contradicts the drift at the neighbors (e.g. the same elevation at all neighbors, another one at the target)
-  - `return_var=False` skips the calculation of the kriging variance
+- add local kriging and kriging of multiple fields at once [#421](https://github.com/GeoStat-Framework/GSTools/pull/421)
+  - new keyword `local_radius` for `Krige` and its subclasses: each target point only uses the conditioning points
+    within this radius (isotropic distance of the model)
+  - computed in GSTools-Core for the `Gaussian`, `Exponential` and `Spherical` models
+  - 2D `cond_val` of shape `(field_no, cond_no)` kriges multiple fields at once, nan marks a missing value in one field only;
+    kriging weights are reused for all fields with the same neighbors, the results are not stored by default
+  - new call keywords `min_neighbors`, `num_threads` and `return_stats`; `return_var=False` skips the variance
+  - drift terms are dropped where too few neighbors or a contradicting drift (e.g. flat terrain) can't determine them
   - `get_mean`, `only_mean` and `chunk_size` are not available in local mode
-  - subclasses of `Krige` have to opt in to local kriging with `_supports_local = True`, so `CollocatedCokriging` stays global
-  - `CondSRF` raises an error for kriging instances with multiple fields
-  - `plot`, `vtk_export` and `to_pyvista` raise an error if the selected field holds multiple fields,
-    `mesh` raises an error for kriging instances with multiple fields
+  - new class attribute `Krige.supports_local` (`False` for `CollocatedCokriging`)
   - `Krige.set_condition` keeps the previous conditions if the given arguments are wrong
-  - `Field.post_field` got a `stacked` argument to post-process multiple fields at once
-  - new example `12_local_extdrift_multi_kriging.py` in the kriging tutorial
+  - `Field.post_field` got a `stacked` argument; `plot`, `vtk_export`, `to_pyvista`, `mesh` and `CondSRF` raise an error for multiple fields
+  - new example `12_local_extdrift_multi_kriging.py`
+
 ## [1.7.0] - Morphic Mint - 2025-04
 
 ### Enhancements

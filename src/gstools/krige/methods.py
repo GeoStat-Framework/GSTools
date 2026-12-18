@@ -92,8 +92,6 @@ class Simple(Krige):
         See :any:`Krige` for details. Default: None
     """
 
-    _supports_local = True
-
     def __init__(
         self,
         model,
@@ -199,8 +197,6 @@ class Ordinary(Krige):
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
     """
-
-    _supports_local = True
 
     def __init__(
         self,
@@ -318,8 +314,6 @@ class Universal(Krige):
         See :any:`Krige` for details. Default: None
     """
 
-    _supports_local = True
-
     def __init__(
         self,
         model,
@@ -433,8 +427,6 @@ class ExtDrift(Krige):
         See :any:`Krige` for details. Default: None
     """
 
-    _supports_local = True
-
     def __init__(
         self,
         model,
@@ -537,8 +529,6 @@ class Detrended(Krige):
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
     """
-
-    _supports_local = True
 
     def __init__(
         self,

@@ -165,8 +165,9 @@ def generate_on_mesh(
         raise ValueError(
             f"{f_cls.name}.mesh: multiple fields (2D cond_val) can't be "
             "stored in a mesh. Please calculate them with "
-            "krige.unstructured(points) and add them to the mesh one by one, "
-            "e.g.: mesh.point_data['field_0'] = krige['field'][0]"
+            "field = krige.unstructured(points, return_var=False) and add "
+            "them to the mesh one by one, "
+            "e.g.: mesh.point_data['field_0'] = field[0]"
         )
     # convert pyvista mesh
     if has_pyvista and pv.is_pyvista_dataset(mesh):

@@ -431,25 +431,20 @@ class TestLocalKrige(unittest.TestCase):
                         np.testing.assert_array_equal(res, res_ref)
 
     def test_unsupported_subclass(self):
-        # subclasses have to opt in to local kriging, the flag isn't inherited
+        # supports_local is inherited, subclasses can switch it off
         class Plain(gs.krige.Ordinary):
             pass
 
-        class Explicit(gs.krige.Ordinary):
-            _supports_local = True
+        class Unsupported(gs.krige.Ordinary):
+            supports_local = False
 
-        class Child(Explicit):
+        class Child(Unsupported):
             pass
-
-        class Custom(gs.krige.Ordinary):
-            _supports_local = True
-
-            def _get_dists(self, *args, **kwargs):
-                return super()._get_dists(*args, **kwargs)
 
         model = gs.Exponential(dim=2)
         args = (model, self.cond_pos[:2], self.cond_val)
-        for cls in [Plain, Child]:
+        self.assertTrue(Plain(*args, local_radius=1.0).is_local)
+        for cls in [Unsupported, Child]:
             self.assertRaises(
                 NotImplementedError, cls, *args, local_radius=1.0
             )
@@ -457,24 +452,25 @@ class TestLocalKrige(unittest.TestCase):
             self.assertFalse(krige.is_local)
             with self.assertRaises(NotImplementedError):
                 krige.local_radius = 1.0
-        for cls in [Explicit, Custom]:
-            self.assertTrue(cls(*args, local_radius=1.0).is_local)
+            # global kriging still works
+            field = krige((self.x[:3], self.y[:3]), return_var=False)
+            self.assertEqual(field.shape, (3,))
         # built-in classes
-        self.assertTrue(gs.Krige._supports_local)
-        for name in [
-            "Simple",
-            "Ordinary",
-            "Universal",
-            "ExtDrift",
-            "Detrended",
+        for cls in [
+            gs.Krige,
+            gs.krige.Simple,
+            gs.krige.Ordinary,
+            gs.krige.Universal,
+            gs.krige.ExtDrift,
+            gs.krige.Detrended,
         ]:
-            self.assertTrue(getattr(gs.krige, name)._supports_local)
+            self.assertTrue(cls.supports_local)
         for cls in [
             gs.CollocatedCokriging,
             gs.SimpleCollocated,
             gs.IntrinsicCollocated,
         ]:
-            self.assertFalse(cls._supports_local)
+            self.assertFalse(cls.supports_local)
 
     def test_gaussian_without_nugget(self):
         # Gaussian model without nugget and stations 1e-9 apart: the local
@@ -662,7 +658,7 @@ class TestLocalKrigeMulti(unittest.TestCase):
         field, var = multi.structured(self.grid, **call_kw)
         self.assertEqual(field.shape, (self.t, 6, 5))
         self.assertEqual(var.shape, (self.t, 6, 5))
-        self.assertEqual(multi.field.shape, (self.t, 6, 5))
+        self.assertEqual(multi.field_names, [])
         for t in range(self.t):
             single = self._krige(cls, self.cond_val[t], **kwargs)
             self.assertFalse(single.is_multi)
@@ -779,6 +775,24 @@ class TestLocalKrigeMulti(unittest.TestCase):
             krige.unstructured(self.points)[0].shape, (self.t, 15)
         )
 
+    def test_multiple_fields_are_not_stored_by_default(self):
+        krige = self._krige(gs.krige.Ordinary, self.cond_val)
+        field, var = krige.unstructured(self.points)
+        self.assertEqual(krige.field_names, [])
+        # explicitly stored, the returned arrays are stored (no copy)
+        field, var = krige.unstructured(self.points, store=True)
+        self.assertEqual(krige.field_names, ["field", "krige_var"])
+        self.assertIs(krige.field, field)
+        self.assertIs(krige.krige_var, var)
+        krige.delete_fields()
+        krige.unstructured(self.points, store=["mine", False])
+        self.assertEqual(krige.field_names, ["mine"])
+        self.assertEqual(krige.mine.shape, (self.t, 15))
+        # a single field is still stored by default
+        single = self._krige(gs.krige.Ordinary, self.cond_val[0])
+        single.unstructured(self.points)
+        self.assertEqual(single.field_names, ["field", "krige_var"])
+
     def test_plot_and_export_need_a_single_field(self):
         krige = self._krige(gs.krige.Ordinary, self.cond_val)
         line = gs.krige.Ordinary(
@@ -788,9 +802,9 @@ class TestLocalKrigeMulti(unittest.TestCase):
             local_radius=self.radius,
         )
         for call in [
-            lambda: krige.structured(self.grid),
-            lambda: krige.unstructured(self.points),
-            lambda: line.unstructured(self.points[0]),
+            lambda: krige.structured(self.grid, store=True),
+            lambda: krige.unstructured(self.points, store=True),
+            lambda: line.unstructured(self.points[0], store=True),
         ]:
             call()
             for obj in [krige, line]:
@@ -821,8 +835,8 @@ class TestLocalKrigeMulti(unittest.TestCase):
         self.assertEqual(mesh.point_data, {})
         self.assertEqual(mesh.cell_data, {})
         # the way proposed in the message gives the same as a single field
-        krige.unstructured(mesh.points.T)
-        mesh.point_data["field_0"] = krige["field"][0]
+        field = krige.unstructured(mesh.points.T, return_var=False)
+        mesh.point_data["field_0"] = field[0]
         single = self._krige(gs.krige.Ordinary, self.cond_val[0])
         single.mesh(mesh, points="points", name="single")
         np.testing.assert_allclose(

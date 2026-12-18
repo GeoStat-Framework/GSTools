@@ -103,8 +103,8 @@ class CollocatedCokriging(Krige):
        Springer, Berlin, 2003.
     """
 
-    # no local kriging: _summate needs the full kriging matrix, so this
-    # class does not opt in (see Krige._supports_local)
+    # _summate needs the full kriging matrix
+    supports_local = False
 
     def __init__(
         self,
