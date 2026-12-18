@@ -1,8 +1,8 @@
 r"""
-HESS Roussillon aquifer reproduction
-------------------------------------
+Roussillon-inspired Direct Sampling case study
+----------------------------------------------
 
-This example shows how GSTools can reproduce the main ingredients of the
+This example illustrates the main ingredients of the
 Roussillon Continental Pliocene aquifer workflow from
 `Dall'Alba et al. (2020) <https://hess.copernicus.org/articles/24/4997/2020/>`_.
 The original open dataset is available from
@@ -19,26 +19,32 @@ For normal documentation/gallery execution this file only displays the saved
 figures. Regenerate them explicitly with::
 
     python examples/13_mps/15_roussillon_hess_reproduction.py small \
-        --archive <download dir>/roussillon_mps_2020_dallalba.zip \
+        --archive /path/to/roussillon_mps_2020_dallalba.zip \
         --realizations 2 --num-threads 4
 
 After a run exists, redraw only the figures with::
 
     python examples/13_mps/15_roussillon_hess_reproduction.py figures \
-        --archive <download dir>/roussillon_mps_2020_dallalba.zip
+        --archive /path/to/roussillon_mps_2020_dallalba.zip
 
-If the archive is missing, the command downloads it automatically. For
+Stage and verify the archive before running on compute nodes.
+The explicit CLI can download a missing archive; documentation builds only
+display saved previews.
+A completed run and longer vertical runs do not establish independent
+geological validation or performance superiority over DeeSse. For
 byte-identical reproducibility checks, keep ``--num-threads 1`` and add
 ``--repeat-check``. The heavy implementation lives in
 ``input/roussillon_hess_tools.inc`` so the example stays readable.
 
 .. note::
 
-    GSTools differs from the paper's DeeSse setup in two places: it uses one
-    global threshold instead of separate facies/trend thresholds, and it
-    simulates every cell of the grid (there is no inactive-cell mask). The
-    small mode therefore selects a fully active real subdomain from the
-    Roussillon transformed grid.
+    Current GSTools differs from the paper's DeeSse setup in two relevant
+    places: GSTools currently has one global threshold instead of separate
+    facies/trend thresholds. The legacy CLI default simulates rectangular
+    layers, retaining the historical workload. Pass ``--active-mask`` for the
+    separately versioned native active-cell workflow: inactive cells are never
+    simulated or used as neighbors. Mapping and rotation assumptions still
+    require qualification; an active mask alone does not validate the geology.
 """
 
 import sys
@@ -103,7 +109,7 @@ def show_saved_figure(path, figsize):
         raise FileNotFoundError(
             f"Missing precomputed figure: {path}. Run:\n"
             "python examples/13_mps/15_roussillon_hess_reproduction.py small "
-            "--archive <download dir>/roussillon_mps_2020_dallalba.zip "
+            "--archive /path/to/roussillon_mps_2020_dallalba.zip "
             "--realizations 2 --num-threads 4"
         )
     image = plt.imread(path)

@@ -116,19 +116,21 @@ def _overrides_repr(overrides):
 
 
 class PostProcessing:
-    """Post-processing passes of Direct Sampling (Meerschman2013 §4).
+    """Post-processing passes of Direct Sampling.
 
     After the main pass, each post-processing pass re-simulates every
     non-conditioning node against a fully informed neighbourhood, with the
-    search effort divided by ``factor``, to remove simulation noise. Pass
+    search effort divided by ``factor``, to remove simulation noise
+    (:ref:`Meerschman et al. (2013) <mps-meerschman2013>`). Pass
     an instance as ``MPSModel(post_processing=...)``.
 
     Parameters
     ----------
     passes : :class:`int`
-        Number of passes, an integer of at least 1. Each pass re-visits essentially the whole grid and runs over the
-        same dependency graph as the main pass, so it honours ``num_threads``
-        and gives the same result for any thread count.
+        Number of passes, an integer of at least 1. Each pass re-visits
+        essentially the whole grid and runs over the same dependency graph as
+        the main pass, so it honours ``num_threads`` and gives the same result
+        for any thread count.
     factor : :class:`float`, optional
         Factor ``p_f > 0`` dividing ``scan_fraction`` and every
         ``n_neighbors`` during the passes; ``threshold`` is unaffected.
@@ -187,6 +189,10 @@ class PostProcessing:
     def __init__(
         self, passes, *, factor=1.0, path=None, overrides=None, mask=None
     ):
+        if isinstance(passes, (bool, np.bool_)):
+            raise ValueError(
+                "PostProcessing: passes must be an integer, not a bool"
+            )
         self._passes = exact_count(
             passes, minimum=1, context="PostProcessing: passes"
         )
