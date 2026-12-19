@@ -131,6 +131,42 @@ class TestKrige(unittest.TestCase):
                             field_2[self.data_idx[:dim]][i], val, places=2
                         )
 
+    def test_drift_shift_invariance(self):
+        # results should not depend on the origin of the coordinates
+        rng = np.random.default_rng(0)
+        x, y = rng.uniform(0, 2000, (2, 100))
+        gx, gy = rng.uniform(200, 1800, (2, 20))
+        val = rng.uniform(-1, 1, 100)
+        model = gs.Exponential(dim=2, var=1, len_scale=300)
+        off = 1e6  # typical magnitude of UTM coordinates
+        for pseudo_inv in [True, False]:
+            for drift in ["linear", "quadratic"]:
+                kwargs = {"drift_functions": drift, "pseudo_inv": pseudo_inv}
+                ref = gs.krige.Universal(model, (x, y), val, **kwargs)
+                res = gs.krige.Universal(
+                    model, (x + off, y + off), val, **kwargs
+                )
+                ref_field, ref_var = ref((gx, gy))
+                res_field, res_var = res((gx + off, gy + off))
+                np.testing.assert_allclose(res_field, ref_field, atol=1e-6)
+                np.testing.assert_allclose(res_var, ref_var, atol=1e-6)
+                np.testing.assert_allclose(
+                    res((gx + off, gy + off), only_mean=True),
+                    ref((gx, gy), only_mean=True),
+                    atol=1e-6,
+                )
+            # same for external drifts
+            ref = gs.krige.ExtDrift(
+                model, (x, y), val, x**2, pseudo_inv=pseudo_inv
+            )
+            res = gs.krige.ExtDrift(
+                model, (x, y), val, x**2 + off**2, pseudo_inv=pseudo_inv
+            )
+            ref_field, ref_var = ref((gx, gy), ext_drift=gx**2)
+            res_field, res_var = res((gx, gy), ext_drift=gx**2 + off**2)
+            np.testing.assert_allclose(res_field, ref_field, atol=1e-6)
+            np.testing.assert_allclose(res_var, ref_var, atol=1e-6)
+
     def test_detrended(self):
         for Model in self.cov_models:
             for dim in self.dims:
