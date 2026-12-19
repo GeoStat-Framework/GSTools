@@ -165,6 +165,8 @@ class Krige(Field):
         self._cond_trend = None
         self._cond_ext_drift = np.array([])
         self._drift_functions = None
+        self._drift_shift = None
+        self._drift_scale = None
         self.set_drift_functions(drift_functions)
         self.set_condition(
             cond_pos,
@@ -310,16 +312,19 @@ class Krige(Field):
         if self.unbiased:
             res[self.cond_no, : self.cond_no] = 1
             res[: self.cond_no, self.cond_no] = 1
-        # set functional drift terms
-        for i, f in enumerate(self.drift_functions):
-            drift_tmp = f(*self.cond_pos)
-            res[-self.drift_no + i, : self.cond_no] = drift_tmp
-            res[: self.cond_no, -self.drift_no + i] = drift_tmp
-        # set external drift terms
-        if self.ext_drift_no > 0:
-            ext_size = self.krige_size - self.ext_drift_no
-            res[ext_size:, : self.cond_no] = self.cond_ext_drift
-            res[: self.cond_no, ext_size:] = self.cond_ext_drift.T
+        if self.drift_no > 0:
+            drift_size = self.krige_size - self.drift_no
+            drift = np.empty((self.drift_no, self.cond_no), dtype=np.double)
+            # set functional drift terms
+            for i, f in enumerate(self.drift_functions):
+                drift[i] = f(*self.cond_pos)
+            # set external drift terms
+            if self.ext_drift_no > 0:
+                drift[self.int_drift_no :] = self.cond_ext_drift
+            self._set_drift_norm(drift)
+            drift = self._normalize_drift(drift)
+            res[drift_size:, : self.cond_no] = drift
+            res[: self.cond_no, drift_size:] = drift.T
         # set lower right part of the matrix to 0
         res[self.cond_no :, self.cond_no :] = 0
         return self._inv(res)
@@ -355,7 +360,37 @@ class Krige(Field):
         if self.ext_drift_no > 0:
             ext_size = self.krige_size - self.ext_drift_no
             res[ext_size:, :] = ext_drift[:, slice(*chunk_slice)]
+        # the drift needs to be normalized like in the kriging matrix
+        if self.drift_no > 0:
+            drift_size = self.krige_size - self.drift_no
+            res[drift_size:, :] = self._normalize_drift(res[drift_size:, :])
         return res
+
+    def _set_drift_norm(self, drift):
+        """
+        Determine shift and scale to normalize the drift terms.
+
+        The kriging weights don't depend on the scale of a drift term and,
+        if they sum up to 1 (unbiased), neither on a constant shift of it.
+        Without normalization, the kriging matrix is ill-conditioned for drift
+        values of high magnitude (e.g. drifts of UTM coordinates).
+
+        Parameters
+        ----------
+        drift : :class:`numpy.ndarray`
+            Drift values at the conditioning points (drift_no, cond_no).
+        """
+        self._drift_shift = np.zeros((self.drift_no, 1), dtype=np.double)
+        if self.unbiased:
+            self._drift_shift[:] = np.mean(drift, axis=1, keepdims=True)
+        scale = np.max(
+            np.abs(drift - self._drift_shift), axis=1, keepdims=True
+        )
+        self._drift_scale = np.where(scale > 0, scale, 1.0)
+
+    def _normalize_drift(self, drift):
+        """Normalize drift terms by the shift and scale of the conditions."""
+        return (drift - self._drift_shift) / self._drift_scale
 
     def _pre_ext_drift(self, pnt_cnt, ext_drift=None, set_cond=False):
         """

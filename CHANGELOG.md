@@ -38,6 +38,10 @@ All notable changes to **GSTools** will be documented in this file.
   - post-processing passes configured with `PostProcessing`, which can override search settings for the passes
   - gallery of examples (`examples/13_mps`) with saved results
 
+### Bugfixes
+
+- kriging with drift terms is now numerically stable for coordinates and drift values of high magnitude (e.g. UTM coordinates) [#431](https://github.com/GeoStat-Framework/GSTools/issues/431)
+
 ## [1.7.0] - Morphic Mint - 2025-04
 
 ### Enhancements
