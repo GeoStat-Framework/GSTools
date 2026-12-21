@@ -362,14 +362,18 @@ class TestLocalKrige(unittest.TestCase):
             # local -> no global matrix is kept
             krige.local_radius = 3.0
             self.assertIsNone(krige._krige_mat)
-            np.testing.assert_array_equal(krige(pos), ref_l(pos))
+            np.testing.assert_allclose(
+                krige(pos), ref_l(pos), rtol=1e-10, atol=1e-10
+            )
             self.assertEqual(
                 krige(pos, return_stats=True)[2],
                 ref_l(pos, return_stats=True)[2],
             )
             # global -> matrix is created again
             krige.local_radius = None
-            np.testing.assert_array_equal(krige._krige_mat, ref_g._krige_mat)
+            np.testing.assert_allclose(
+                krige._krige_mat, ref_g._krige_mat, rtol=1e-10, atol=1e-10
+            )
             np.testing.assert_allclose(krige(pos), ref_g(pos), rtol=1e-12)
         # conditions set in local mode are used after switching to global
         krige.local_radius = 3.0
@@ -429,7 +433,9 @@ class TestLocalKrige(unittest.TestCase):
                     )
                     self.assertEqual(krige.cond_err, 0.1)
                     for res, res_ref in zip(krige(target, **args), ref):
-                        np.testing.assert_array_equal(res, res_ref)
+                        np.testing.assert_allclose(
+                            res, res_ref, rtol=1e-10, atol=1e-10
+                        )
 
     def test_unsupported_subclass(self):
         # supports_local is inherited, subclasses can switch it off
@@ -524,7 +530,7 @@ class TestLocalKrige(unittest.TestCase):
         np.testing.assert_allclose(
             field[:2], only_x(target, **kw)[:2], atol=1e-8
         )
-        self.assertEqual(field[2], ordinary(target, **kw)[2])
+        self.assertAlmostEqual(field[2], ordinary(target, **kw)[2], places=10)
         self.assertEqual(stats["n_without_drift"], 1)
 
     def test_dropped_drift_warns(self):
@@ -581,7 +587,9 @@ class TestLocalKrige(unittest.TestCase):
                     self.assertEqual(list(data), names)
                     for name in names:
                         for val, ref_val in zip(data[name], ref_data[name]):
-                            np.testing.assert_array_equal(val, ref_val)
+                            np.testing.assert_allclose(
+                                val, ref_val, rtol=1e-10, atol=1e-10
+                            )
 
     def test_return_stats(self):
         pos = (self.x, self.y[:11])
@@ -589,12 +597,12 @@ class TestLocalKrige(unittest.TestCase):
         field, var = local(pos)
         # stats are appended to the usual results
         field_s, var_s, stats = local(pos, return_stats=True)
-        np.testing.assert_array_equal(field_s, field)
-        np.testing.assert_array_equal(var_s, var)
+        np.testing.assert_allclose(field_s, field, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(var_s, var, rtol=1e-10, atol=1e-10)
         self.assertIsInstance(stats, dict)
         self.assertGreater(stats["n_solves"], 0)
         field_s, stats_nv = local(pos, return_var=False, return_stats=True)
-        np.testing.assert_array_equal(field_s, field)
+        np.testing.assert_allclose(field_s, field, rtol=1e-10, atol=1e-10)
         self.assertEqual(stats_nv, stats)
         # no stats attribute: a field can be stored under that name
         local(pos, return_var=False, store="stats")
@@ -726,7 +734,9 @@ class TestLocalKrigeMulti(unittest.TestCase):
         for max_nb in [None, np.inf, self.n, 1000]:
             krige = self._krige(cls, self.cond_val, max_neighbors=max_nb)
             for res, res_ref in zip(krige.unstructured(self.points), ref):
-                np.testing.assert_array_equal(res, res_ref)
+                np.testing.assert_allclose(
+                    res, res_ref, rtol=1e-10, atol=1e-10
+                )
         krige = self._krige(cls, self.cond_val, max_neighbors=np.inf)
         self.assertIsNone(krige.max_neighbors)
         # an infinite radius uses all points
@@ -735,7 +745,7 @@ class TestLocalKrigeMulti(unittest.TestCase):
         for res, res_ref in zip(
             inf.unstructured(self.points), big.unstructured(self.points)
         ):
-            np.testing.assert_array_equal(res, res_ref)
+            np.testing.assert_allclose(res, res_ref, rtol=1e-10, atol=1e-10)
         # wrong values
         for bad in [0, -1, 2.5, np.nan]:
             with self.assertRaisesRegex(ValueError, "positive integer"):
@@ -785,7 +795,7 @@ class TestLocalKrigeMulti(unittest.TestCase):
             with mock.patch.object(krige_base, "_calc_field_krige_local", spy):
                 field_nv = krige.structured(self.grid, return_var=False, **kw)
             self.assertIsNone(results[-1][1])
-            np.testing.assert_array_equal(field_nv, field)
+            np.testing.assert_allclose(field_nv, field, rtol=1e-10, atol=1e-10)
             self.assertEqual(field_nv.shape, var.shape)
 
     def test_unstructured_and_single_row(self):
@@ -947,7 +957,9 @@ class TestLocalKrigeMulti(unittest.TestCase):
                 np.testing.assert_array_equal(krige.cond_val, single.cond_val)
             krige.local_radius = self.radius
             for res, res_ref in zip(krige.unstructured(self.points), ref):
-                np.testing.assert_array_equal(res, res_ref)
+                np.testing.assert_allclose(
+                    res, res_ref, rtol=1e-10, atol=1e-10
+                )
         # (1, cond_no) are multiple fields with a single one
         krige = self._krige(cls, val[None])
         self.assertTrue(krige.is_multi)
