@@ -410,10 +410,10 @@ in memory for immediate 3D plotting in Python.
 - [emcee >= 3.0.0](https://github.com/dfm/emcee)
 - [pyevtk >= 1.1.1](https://github.com/pyscience-projects/pyevtk)
 - [meshio >= 5.1.0](https://github.com/nschloe/meshio)
+- [GSTools-Core >= 1.5.0](https://github.com/GeoStat-Framework/GSTools-Core)
 
 ### Optional
 
-- [GSTools-Core >= 0.2.0](https://github.com/GeoStat-Framework/GSTools-Core)
 - [matplotlib](https://matplotlib.org)
 - [pyvista](https://docs.pyvista.org/)
 

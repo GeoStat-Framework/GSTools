@@ -244,10 +244,9 @@ class TestVariable(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "max_radius"):
             Variable("x", np.zeros(4), max_radius=-5.0)
 
-    def test_positive_subunit_radius_is_preserved(self):
-        self.assertEqual(
-            Variable("v", np.zeros(3), max_radius=0.5).max_radius, 0.5
-        )
+    def test_max_radius_below_one_raises(self):
+        with self.assertRaisesRegex(ValueError, "max_radius"):
+            Variable("x", np.zeros(4), max_radius=0.5)
 
     def test_max_radius_read_only(self):
         v = Variable("x", np.zeros(4), max_radius=10.0)
@@ -849,13 +848,14 @@ class TestTrainingImageInputValidation(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         build(value)
 
-    def test_distance_on_categorical_data_ignored(self):
-        # Legacy categorical construction ignores continuous distance settings.
-        for ti in (
-            TrainingImage(self.cont, distance="l2"),
-            TrainingImage(Variable("v", self.cont, distance="l2")),
-        ):
-            self.assertTrue(ti.variable().categorical)
+    def test_distance_on_categorical_data_rejected(self):
+        # `distance` only applies to continuous data; the categorical default
+        # would silently ignore it.
+        with self.assertRaisesRegex(ValueError, "continuous"):
+            TrainingImage(self.cont, distance="l2")
+        with self.assertRaisesRegex(ValueError, "continuous"):
+            Variable("v", self.cont, distance="l2")
+        Variable("v", self.cont, categorical=True, distance="l1")  # accepted
 
 
 class TestExactIntegerInputs(unittest.TestCase):

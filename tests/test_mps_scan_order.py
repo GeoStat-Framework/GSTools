@@ -3,6 +3,7 @@
 import unittest
 
 import numpy as np
+from mps_fixtures import parallel_pos
 
 import gstools as gs
 
@@ -50,7 +51,7 @@ class TestScanOrder(unittest.TestCase):
     def test_scan_serial_parallel_identical_above_cutoff(self):
         for scan_path in ["sequential", "random"]:
             with self.subTest(scan_path=scan_path):
-                pos = [np.arange(24, dtype=float)] * 2  # 576 nodes
+                pos = parallel_pos()
                 ds = _ds(scan_path)
                 serial = ds(pos, seed=5, num_threads=1)
                 parallel = ds(pos, seed=5, num_threads=4)

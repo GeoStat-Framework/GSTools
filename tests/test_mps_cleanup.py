@@ -3,6 +3,7 @@
 import unittest
 
 import numpy as np
+from mps_fixtures import PARALLEL_SIDE, parallel_pos
 
 import gstools as gs
 from gstools.mps import PostProcessing, Variable
@@ -28,7 +29,7 @@ def _ti(**kw):
 # the scan kernel has separate numerical reference tests.
 
 
-_ORACLE_KW = dict(threshold=None, scan_fraction=1.0, boundary="partial")
+_ORACLE_KW = dict(threshold=None, scan_fraction=1.0)
 
 
 def _cont_ti():
@@ -68,13 +69,12 @@ def _oracle_one_pass(ti, sim_shape, field0):
 
 def _big_ti():
     rng = np.random.default_rng(2024)
-    # Categorical TI; sim grid below is 24x24 = 576 nodes (> the 512 cutoff).
     return gs.mps.TrainingImage(
         (rng.random((30, 30)) < 0.45).astype(float), n_neighbors=16
     )
 
 
-_BIG_POS = (np.arange(24.0), np.arange(24.0))
+_BIG_POS = parallel_pos()
 
 
 class TestCleanupPasses(unittest.TestCase):
@@ -283,8 +283,8 @@ class TestCleanupPasses(unittest.TestCase):
         zone_ti = gs.mps.TrainingImage(
             (rng.random((30, 30)) < 0.7).astype(float), n_neighbors=16
         )
-        region = np.zeros((24, 24), dtype=bool)
-        region[:12] = True  # top half scans the zone TI
+        region = np.zeros((PARALLEL_SIDE, PARALLEL_SIDE), dtype=bool)
+        region[: PARALLEL_SIDE // 2] = True  # top half scans the zone TI
         zone = gs.mps.Zone(zone_ti, region)
         kw = dict(
             scan_fraction=0.4,

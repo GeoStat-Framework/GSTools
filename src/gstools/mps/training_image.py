@@ -204,16 +204,33 @@ class Variable:
         Whether the variable is categorical. Default: ``True``.
     distance : str, optional
         Continuous-distance metric: ``"l1"`` (default), ``"l2"``, ``"lp"``
-        (p > 0), ``"variation"``, ``"variation<p>"``. Ignored when
-        ``categorical=True``.
+        (p > 0), ``"variation"``, ``"variation<p>"``. Categorical variables
+        only accept ``"l1"``.
     weight : float or None, optional
         Relative weight for the multivariate joint distance. ``None`` means
         equal share (resolved at ``TrainingImage`` level). Default: ``None``.
     n_neighbors : int, optional
         Maximum neighbours in the data event. Default: 32.
     max_radius : float or None, optional
-        Exclude SG neighbours beyond this Euclidean distance from the data
-        event. ``None`` → no limit (default).
+        Exclude SG neighbours beyond this Euclidean distance (in grid cells,
+        ``>= 1``) from the data event. ``None`` → no limit (default).
+
+    Raises
+    ------
+    ValueError
+        If ``name`` is not an identifier, ``data`` is not real numeric,
+        contains ``+-inf`` or integers not exact in float64, or a search
+        setting is invalid or inconsistent with the data (e.g. a
+        ``penalty_matrix`` on a continuous variable).
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import gstools as gs
+    >>> facies = np.indices((10, 10)).sum(axis=0) % 2.0
+    >>> var = gs.mps.Variable("facies", facies, n_neighbors=8, max_radius=3.0)
+    >>> var.n_neighbors, var.max_radius
+    (8, 3.0)
     """
 
     def __init__(
@@ -272,11 +289,10 @@ class Variable:
                 f"Variable: cond_weight must be finite and >= 0, got "
                 f"{cond_weight!r}."
             )
-        if max_radius is not None and not (
-            np.isfinite(float(max_radius)) and float(max_radius) > 0
-        ):
+        if max_radius is not None and not 1 <= float(max_radius) < np.inf:
             raise ValueError(
-                f"Variable: max_radius must be a finite positive float or None, got {max_radius!r}."
+                "Variable: max_radius is in grid cells and must be finite "
+                f"and >= 1 (None for no limit), got {max_radius!r}."
             )
         self._max_radius = None if max_radius is None else float(max_radius)
         self._has_nan = _any_float_nan(self._data)
@@ -293,6 +309,12 @@ class Variable:
                 self._distance
             )
             self._d_max = _data_range(self._data)
+        elif self._distance.lower() != "l1":
+            raise ValueError(
+                f"Variable {name!r}: distance={distance!r} only applies to "
+                "continuous variables (categorical=False); categorical "
+                "variables use 'l1'."
+            )
         else:
             self._p_norm = None
             self._variation_p_norm = None
@@ -510,7 +532,7 @@ class TrainingImage:
     distance : :class:`str`, optional
         Distance metric for continuous variables (univariate TIs only):
         ``"l1"`` (default), ``"l2"``, ``"lp"`` (p > 0), ``"variation"``,
-        ``"variation<p>"``. Ignored when ``categorical=True``.
+        ``"variation<p>"``. Needs ``categorical=False`` unless ``"l1"``.
     n_neighbors : :class:`int`, optional
         Maximum neighbours in the data event (univariate TIs only). Default: 32.
     max_radius : :class:`float` or None, optional
@@ -528,6 +550,31 @@ class TrainingImage:
     cond_weight : :class:`float`, optional
         Weight multiplier for conditioning nodes of this variable. Bare-array
         (univariate) sugar only — set it on each :class:`Variable` otherwise.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is an empty list or holds a non-:class:`Variable`.
+    ValueError
+        If bare-array arguments are given with :class:`Variable` input,
+        variable names repeat, shapes differ, or weights are mixed (some
+        ``None``) or sum to zero.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import gstools as gs
+    >>> ti = gs.mps.TrainingImage(np.zeros((100, 100)))
+    >>> ti.shape
+    (100, 100)
+    >>> ti_mv = gs.mps.TrainingImage(
+    ...     [
+    ...         gs.mps.Variable("a", np.zeros((10, 10))),
+    ...         gs.mps.Variable("b", np.ones((10, 10)), categorical=False),
+    ...     ]
+    ... )
+    >>> ti_mv.weights
+    {'a': 0.5, 'b': 0.5}
     """
 
     def __init__(

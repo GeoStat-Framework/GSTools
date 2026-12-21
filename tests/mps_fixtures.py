@@ -1,6 +1,7 @@
 """Shared helpers for the mps tests."""
 
 import contextlib
+import math
 import warnings
 from unittest import mock
 
@@ -8,6 +9,16 @@ import numpy as np
 
 from gstools.mps import simulate as _simulate
 from gstools.tools.geometric import generate_grid
+
+CORE_MIN_PARALLEL_NODES = 512
+"""GSTools-Core runs paths with fewer nodes serially (``MIN_PARALLEL_NODES``)."""
+PARALLEL_SIDE = math.isqrt(CORE_MIN_PARALLEL_NODES - 1) + 1
+"""Side of the smallest square grid that runs in parallel."""
+
+
+def parallel_pos():
+    """Axes of a 2D grid large enough to run in parallel."""
+    return [np.arange(PARALLEL_SIDE, dtype=float)] * 2
 
 
 @contextlib.contextmanager

@@ -750,7 +750,6 @@ def simulate_layer(
         rng_path=rng.random,
         rng_nodes=rng.random,
         conditions=conditions,
-        boundary=args.boundary,
         num_threads=args.num_threads,
         rotation_map=rotation,
         path=args.path,
@@ -2154,7 +2153,6 @@ def run_ensemble(
             "scan_fraction": args.scan_fraction,
             "threshold": args.threshold,
             "cond_weight": args.cond_weight,
-            "boundary": args.boundary,
             "facies_neighbors": args.facies_neighbors,
             "trend_neighbors": args.trend_neighbors,
             "max_radius": args.max_radius,
@@ -2351,7 +2349,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scan-fraction", type=float, default=0.75)
     parser.add_argument("--threshold", type=float, default=0.05)
     parser.add_argument("--cond-weight", type=float, default=1.0)
-    parser.add_argument("--boundary", choices=("strict", "partial"), default="partial")
     parser.add_argument("--facies-neighbors", type=int, default=24)
     parser.add_argument("--trend-neighbors", type=int, default=5)
     parser.add_argument("--max-radius", type=float, default=20.0)
