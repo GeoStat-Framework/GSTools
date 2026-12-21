@@ -17,7 +17,7 @@ import numpy as np
 __all__ = ["set_condition", "get_drift_functions"]
 
 
-def set_condition(cond_pos, cond_val, dim):
+def set_condition(cond_pos, cond_val, dim, stacked=False):
     """
     Set the conditions for kriging.
 
@@ -29,6 +29,11 @@ def set_condition(cond_pos, cond_val, dim):
         the values of the conditions (nan values will be ignored)
     dim : :class:`int`, optional
         Spatial dimension
+    stacked : :class:`bool`, optional
+        Whether 2D ``cond_val`` with shape ``(field_no, cond_no)`` are allowed
+        (multiple fields). Then all points are kept and nan marks a missing
+        value in that field only. All other shapes are flattened to a single
+        field, as without ``stacked``. Default: False
 
     Raises
     ------
@@ -43,13 +48,29 @@ def set_condition(cond_pos, cond_val, dim):
         the error checked cond_val for all finite cond_pos values
     """
     # convert the input for right shapes and dimension checks
-    cond_val = np.asarray(cond_val, dtype=np.double).reshape(-1)
+    cond_val = np.asarray(cond_val, dtype=np.double)
     cond_pos = np.asarray(cond_pos, dtype=np.double).reshape(dim, -1)
-    if len(cond_pos[0]) != len(cond_val):
-        raise ValueError(
+    cond_no = len(cond_pos[0])
+    # multiple fields: (field_no, cond_no), all other shapes are flattened
+    if stacked and cond_val.ndim == 2 and cond_val.shape[1] == cond_no:
+        return cond_pos, cond_val.copy()
+    multi = cond_val.ndim == 2
+    shape = cond_val.shape
+    cond_val = cond_val.reshape(-1)
+    if cond_no != len(cond_val):
+        msg = (
             "Please check your 'cond_pos' and 'cond_val' parameters. "
             "The shapes do not match."
         )
+        if stacked:
+            msg += (
+                f" 'cond_val' has the shape {shape}, but needs "
+                f"{cond_no} values for a single field or the shape "
+                f"(field_no, {cond_no}) for multiple fields."
+            )
+        elif multi:
+            msg += " Multiple fields (2D 'cond_val') need a 'local_radius'."
+        raise ValueError(msg)
     mask = np.isfinite(cond_val)
     return cond_pos[:, mask], cond_val[mask]
 

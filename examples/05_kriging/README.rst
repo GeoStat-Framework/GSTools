@@ -54,6 +54,10 @@ the features you want:
   This occurs for examples in cases of redundant input values. In this case we provide a switch to
   use the pseudo-inverse of the matrix. Then redundant conditional values will automatically
   be averaged.
+* `local_radius`: Only use the conditioning points within this radius for each
+  target point (local kriging). This speeds up kriging for large data sets and
+  allows kriging multiple fields with the same conditioning positions at once,
+  each with its own missing values.
 
 .. note::
 
