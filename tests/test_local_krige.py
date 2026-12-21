@@ -243,8 +243,8 @@ class TestLocalKrige(unittest.TestCase):
         # no cond_pos/cond_val given
         with self.assertRaises(ValueError):
             gs.krige.Krige(gs.Stable(), None, None, local_radius=1.0)
-        # local_radius has to be positive and finite
-        for radius in [0, -1.0, np.nan, np.inf]:
+        # local_radius has to be positive (np.inf is allowed)
+        for radius in [0, -1.0, np.nan]:
             with self.assertRaises(ValueError):
                 gs.krige.Krige(
                     gs.Gaussian(dim=3),
@@ -690,6 +690,66 @@ class TestLocalKrigeMulti(unittest.TestCase):
             field_1, var_1 = single.structured(self.grid, **call_kw)
             np.testing.assert_allclose(field[t], field_1, atol=1e-10)
             np.testing.assert_allclose(var[t], var_1, atol=1e-10)
+
+    def test_max_neighbors_matches_single_field_calls(self):
+        # every field uses its nearest max_neighbors points with a value,
+        # so fields with nan use points further away
+        for cls in (gs.krige.Ordinary, gs.krige.ExtDrift):
+            for max_neighbors in [1, 4, 15]:
+                with self.subTest(cls=cls.__name__, max=max_neighbors):
+                    self._assert_matches_single(
+                        cls, max_neighbors=max_neighbors
+                    )
+
+    def test_max_neighbors(self):
+        cls = gs.krige.Ordinary
+        val = self.cond_val[0]
+        pos = np.array(self.cond_pos)[:, np.isfinite(val)]
+        val = val[np.isfinite(val)]
+        target = np.array(self.points)
+        # the same as global kriging with the nearest points only
+        for radius, max_nb in [(np.inf, 6), (self.radius, 6), (2.0, 10)]:
+            krige = cls(
+                self.model, pos, val, local_radius=radius, max_neighbors=max_nb
+            )
+            field, var = krige(target)
+            for j in range(target.shape[1]):
+                dist = np.hypot(*(pos - target[:, j : j + 1]))
+                idx = np.argsort(dist)[:max_nb]
+                idx = idx[dist[idx] <= radius]
+                ref = cls(self.model, pos[:, idx], val[idx])
+                field_r, var_r = ref(target[:, j : j + 1])
+                self.assertAlmostEqual(field[j], field_r[0], places=10)
+                self.assertAlmostEqual(var[j], var_r[0], places=10)
+        # no limit: None, np.inf or more than the number of points
+        ref = self._krige(cls, self.cond_val).unstructured(self.points)
+        for max_nb in [None, np.inf, self.n, 1000]:
+            krige = self._krige(cls, self.cond_val, max_neighbors=max_nb)
+            for res, res_ref in zip(krige.unstructured(self.points), ref):
+                np.testing.assert_array_equal(res, res_ref)
+        krige = self._krige(cls, self.cond_val, max_neighbors=np.inf)
+        self.assertIsNone(krige.max_neighbors)
+        # an infinite radius uses all points
+        inf = self._krige(cls, self.cond_val, local_radius=np.inf)
+        big = self._krige(cls, self.cond_val, local_radius=1e6)
+        for res, res_ref in zip(
+            inf.unstructured(self.points), big.unstructured(self.points)
+        ):
+            np.testing.assert_array_equal(res, res_ref)
+        # wrong values
+        for bad in [0, -1, 2.5, np.nan]:
+            with self.assertRaisesRegex(ValueError, "positive integer"):
+                self._krige(cls, self.cond_val, max_neighbors=bad)
+        krige = self._krige(cls, self.cond_val, max_neighbors=3)
+        self.assertIn("max_neighbors=3", repr(krige))
+        with self.assertRaisesRegex(ValueError, "at least min_neighbors"):
+            krige.unstructured(self.points, min_neighbors=4)
+        # only for local kriging
+        krige = self._krige(
+            cls, self.cond_val[0], local_radius=None, max_neighbors=3
+        )
+        with self.assertRaisesRegex(ValueError, "only available for local"):
+            krige.unstructured(self.points)
 
     def test_matches_single_field_calls(self):
         for cls in (

@@ -41,6 +41,8 @@ All notable changes to **GSTools** will be documented in this file.
 - add local kriging and kriging of multiple fields at once [#421](https://github.com/GeoStat-Framework/GSTools/pull/421)
   - new keyword `local_radius` for `Krige` and its subclasses: each target point only uses the conditioning points
     within this radius (isotropic distance of the model)
+  - new keyword `max_neighbors`: only the nearest neighbors with a value are used, which limits the system size
+    for a large radius (`local_radius=np.inf` uses the nearest neighbors only)
   - computed in GSTools-Core for the `Gaussian`, `Exponential` and `Spherical` models
   - 2D `cond_val` of shape `(field_no, cond_no)` kriges multiple fields at once, nan marks a missing value in one field only;
     kriging weights are reused for all fields with the same neighbors, the results are not stored by default

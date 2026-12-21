@@ -54,6 +54,7 @@ def _calc_field_krige_local(
     exact,
     local_radius,
     min_neighbors=1,
+    max_neighbors=None,
     return_var=True,
     num_threads=None,
 ):
@@ -77,6 +78,7 @@ def _calc_field_krige_local(
         exact,
         local_radius,
         min_neighbors=min_neighbors,
+        max_neighbors=max_neighbors,
         return_var=return_var,
         num_threads=num_threads,
     )

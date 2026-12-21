@@ -43,7 +43,8 @@ class Krige(Field):
 
     By default, all conditioning points are used for every target point
     (global kriging). If a ``local_radius`` is given, only the conditioning
-    points within this radius are used (local kriging, see Notes).
+    points within this radius are used (local kriging, see Notes),
+    optionally only the nearest ``max_neighbors`` of them.
 
     Parameters
     ----------
@@ -128,7 +129,14 @@ class Krige(Field):
     local_radius : :class:`float` or :any:`None`, optional
         Search radius for local kriging, in the isotropic distance of the
         model: only conditioning points within this distance are used for a
-        target point. If None, all points are used (global kriging).
+        target point. Can be ``np.inf`` to only limit the number of
+        neighbors with ``max_neighbors``.
+        If None, all points are used (global kriging).
+        Default: None
+    max_neighbors : :class:`int` or :any:`None`, optional
+        Maximal number of neighbors for local kriging: only the nearest
+        ``max_neighbors`` conditioning points within ``local_radius`` are
+        used for a target point. If None, there is no limit.
         Default: None
 
     Notes
@@ -139,6 +147,9 @@ class Krige(Field):
     **Local kriging** (``local_radius`` is given) solves a small kriging system
     for every target point instead of one system with all conditioning points:
 
+    * With ``max_neighbors``, every field uses the nearest ``max_neighbors``
+      conditioning points with a value in that field. This limits the size
+      of the kriging systems for a large ``local_radius``.
     * Target points without neighbors (or with fewer than ``min_neighbors``)
       get nan. Their number is given in the statistics of the call
       (``return_stats=True``, ``"n_skipped"``).
@@ -204,6 +215,7 @@ class Krige(Field):
         fit_variogram=False,
         *,
         local_radius=None,
+        max_neighbors=None,
     ):
         super().__init__(model, mean=mean, normalizer=normalizer, trend=trend)
         self._unbiased = bool(unbiased)
@@ -219,10 +231,12 @@ class Krige(Field):
         self._krige_pos = None
         self._cond_drift = None
         self._local_radius = None
+        self._max_neighbors = None
         self._cond_trend = None
         self._cond_ext_drift = np.array([])
         self._drift_functions = None
         self.local_radius = local_radius
+        self.max_neighbors = max_neighbors
         self.set_drift_functions(drift_functions)
         self.set_condition(
             cond_pos,
@@ -386,6 +400,12 @@ class Krige(Field):
     ):
         """Check for arguments that are not available in the current mode."""
         if self.is_local:
+            max_nb = self.max_neighbors
+            if max_nb is not None and max_nb < max(min_neighbors, 1):
+                raise ValueError(
+                    f"Krige: max_neighbors ({max_nb}) has to be at least "
+                    f"min_neighbors ({min_neighbors})."
+                )
             if chunk_size is not None:
                 raise ValueError(
                     "Krige: chunk_size is only available for global kriging."
@@ -394,10 +414,16 @@ class Krige(Field):
                 raise NotImplementedError(
                     "Krige: only_mean is not implemented for local kriging."
                 )
-        elif min_neighbors != 1 or num_threads is not None or return_stats:
+        elif (
+            min_neighbors != 1
+            or num_threads is not None
+            or return_stats
+            or self.max_neighbors is not None
+        ):
             raise ValueError(
-                "Krige: min_neighbors, num_threads and return_stats are only "
-                "available for local kriging. Please set a local_radius."
+                "Krige: max_neighbors, min_neighbors, num_threads and "
+                "return_stats are only available for local kriging. "
+                "Please set a local_radius."
             )
 
     def _krige_local(
@@ -434,6 +460,7 @@ class Krige(Field):
             exact=self.exact,
             local_radius=self.local_radius,
             min_neighbors=min_neighbors,
+            max_neighbors=self.max_neighbors,
             return_var=return_var,
             num_threads=(
                 config.NUM_THREADS if num_threads is None else num_threads
@@ -877,13 +904,37 @@ class Krige(Field):
                     f"{self.name}: local kriging is not supported."
                 )
             value = float(value)
-            if not (np.isfinite(value) and value > 0):
+            if not value > 0:  # np.inf is allowed, nan is not
                 raise ValueError("Krige: local_radius has to be > 0.")
         was_local = self.is_local
         self._local_radius = value
         # update setup if conditions are present and the mode has changed
         if self._cond_pos is not None and was_local != self.is_local:
             self._update_setup()
+
+    @property
+    def max_neighbors(self):
+        """
+        :class:`int` or :any:`None`: Maximal number of neighbors.
+
+        Only the nearest ``max_neighbors`` conditioning points within the
+        ``local_radius`` are used for local kriging. If None, there is no
+        limit.
+        """
+        return self._max_neighbors
+
+    @max_neighbors.setter
+    def max_neighbors(self, value):
+        if value is not None and not np.isposinf(value):
+            if not np.isfinite(value) or value < 1 or int(value) != value:
+                raise ValueError(
+                    "Krige: max_neighbors has to be a positive integer, "
+                    f"got {value}."
+                )
+            value = int(value)
+        else:
+            value = None
+        self._max_neighbors = value
 
     @property
     def is_local(self):
@@ -995,6 +1046,8 @@ class Krige(Field):
     def __repr__(self):
         """Return String representation."""
         local = f", local_radius={self.local_radius}" if self.is_local else ""
+        if self.max_neighbors is not None:
+            local += f", max_neighbors={self.max_neighbors}"
         return (
             f"{self.name}(model={self.model.name}, "
             f"cond_no={self.cond_no}{local}{self._fmt_mean_norm_trend()})"

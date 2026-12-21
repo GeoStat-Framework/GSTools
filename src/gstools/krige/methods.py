@@ -90,6 +90,10 @@ class Simple(Krige):
         Search radius for local kriging, in the isotropic distance of the
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
+    max_neighbors : :class:`int` or :any:`None`, optional
+        Maximal number of neighbors for local kriging: only the nearest
+        ones within ``local_radius`` are used. If None, there is no limit.
+        See :any:`Krige` for details. Default: None
     """
 
     def __init__(
@@ -108,6 +112,7 @@ class Simple(Krige):
         fit_variogram=False,
         *,
         local_radius=None,
+        max_neighbors=None,
     ):
         super().__init__(
             model,
@@ -124,6 +129,7 @@ class Simple(Krige):
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
             local_radius=local_radius,
+            max_neighbors=max_neighbors,
         )
 
 
@@ -196,6 +202,10 @@ class Ordinary(Krige):
         Search radius for local kriging, in the isotropic distance of the
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
+    max_neighbors : :class:`int` or :any:`None`, optional
+        Maximal number of neighbors for local kriging: only the nearest
+        ones within ``local_radius`` are used. If None, there is no limit.
+        See :any:`Krige` for details. Default: None
     """
 
     def __init__(
@@ -213,6 +223,7 @@ class Ordinary(Krige):
         fit_variogram=False,
         *,
         local_radius=None,
+        max_neighbors=None,
     ):
         super().__init__(
             model,
@@ -227,6 +238,7 @@ class Ordinary(Krige):
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
             local_radius=local_radius,
+            max_neighbors=max_neighbors,
         )
 
 
@@ -312,6 +324,10 @@ class Universal(Krige):
         Search radius for local kriging, in the isotropic distance of the
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
+    max_neighbors : :class:`int` or :any:`None`, optional
+        Maximal number of neighbors for local kriging: only the nearest
+        ones within ``local_radius`` are used. If None, there is no limit.
+        See :any:`Krige` for details. Default: None
     """
 
     def __init__(
@@ -330,6 +346,7 @@ class Universal(Krige):
         fit_variogram=False,
         *,
         local_radius=None,
+        max_neighbors=None,
     ):
         super().__init__(
             model,
@@ -345,6 +362,7 @@ class Universal(Krige):
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
             local_radius=local_radius,
+            max_neighbors=max_neighbors,
         )
 
 
@@ -425,6 +443,10 @@ class ExtDrift(Krige):
         Search radius for local kriging, in the isotropic distance of the
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
+    max_neighbors : :class:`int` or :any:`None`, optional
+        Maximal number of neighbors for local kriging: only the nearest
+        ones within ``local_radius`` are used. If None, there is no limit.
+        See :any:`Krige` for details. Default: None
     """
 
     def __init__(
@@ -443,6 +465,7 @@ class ExtDrift(Krige):
         fit_variogram=False,
         *,
         local_radius=None,
+        max_neighbors=None,
     ):
         super().__init__(
             model,
@@ -458,6 +481,7 @@ class ExtDrift(Krige):
             fit_normalizer=fit_normalizer,
             fit_variogram=fit_variogram,
             local_radius=local_radius,
+            max_neighbors=max_neighbors,
         )
 
 
@@ -528,6 +552,10 @@ class Detrended(Krige):
         Search radius for local kriging, in the isotropic distance of the
         model. If None, all conditioning points are used (global kriging).
         See :any:`Krige` for details. Default: None
+    max_neighbors : :class:`int` or :any:`None`, optional
+        Maximal number of neighbors for local kriging: only the nearest
+        ones within ``local_radius`` are used. If None, there is no limit.
+        See :any:`Krige` for details. Default: None
     """
 
     def __init__(
@@ -543,6 +571,7 @@ class Detrended(Krige):
         fit_variogram=False,
         *,
         local_radius=None,
+        max_neighbors=None,
     ):
         super().__init__(
             model,
@@ -556,4 +585,5 @@ class Detrended(Krige):
             pseudo_inv_type=pseudo_inv_type,
             fit_variogram=fit_variogram,
             local_radius=local_radius,
+            max_neighbors=max_neighbors,
         )
