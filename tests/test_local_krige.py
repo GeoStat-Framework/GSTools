@@ -870,6 +870,34 @@ class TestLocalKrigeMulti(unittest.TestCase):
         single.mesh(mesh, points="centroids", name="single")
         self.assertEqual(mesh.cell_data["single"][0].shape, (4,))
 
+    def test_single_field_shapes(self):
+        # as in global kriging, every shape with cond_no values is a single
+        # field, except (field_no, cond_no), which is multiple fields
+        cls = gs.krige.Ordinary
+        val = self.cond_val[0]
+        single = self._krige(cls, val)
+        ref = single.unstructured(self.points)
+        for shape in [(self.n, 1), (self.n, 1, 1), (1, 1, self.n)]:
+            for local_radius in [self.radius, None]:
+                krige = self._krige(
+                    cls, val.reshape(shape), local_radius=local_radius
+                )
+                self.assertFalse(krige.is_multi)
+                # stations with nan are dropped, as for 1D cond_val
+                np.testing.assert_array_equal(krige.cond_val, single.cond_val)
+            krige.local_radius = self.radius
+            for res, res_ref in zip(krige.unstructured(self.points), ref):
+                np.testing.assert_array_equal(res, res_ref)
+        # (1, cond_no) are multiple fields with a single one
+        krige = self._krige(cls, val[None])
+        self.assertTrue(krige.is_multi)
+        for res, res_ref in zip(krige.unstructured(self.points), ref):
+            np.testing.assert_allclose(res, res_ref[None], atol=1e-10)
+        # the message names both layouts
+        msg = rf"needs {self.n} values .* \(field_no, {self.n}\)"
+        with self.assertRaisesRegex(ValueError, msg):
+            self._krige(cls, self.cond_val.T)
+
     def test_raise(self):
         cls = gs.krige.Ordinary
         # wrong orientation (cond_no, T) and too many dimensions

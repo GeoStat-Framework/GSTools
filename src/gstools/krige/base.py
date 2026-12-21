@@ -54,7 +54,9 @@ class Krige(Field):
     cond_val : :class:`numpy.ndarray`
         the values of the conditions (nan values will be ignored).
         For local kriging, this can also be 2D with shape
-        ``(field_no, cond_no)`` to krige multiple fields at once (see Notes).
+        ``(field_no, cond_no)`` to krige multiple fields at once (see Notes),
+        even with a single field (``field_no = 1``). Other shapes with
+        ``cond_no`` values, e.g. ``(cond_no, 1)``, are a single field.
     drift_functions : :class:`list` of :any:`callable`, :class:`str` or :class:`int`
         Either a list of callable functions, an integer representing
         the polynomial order of the drift or one of the following strings:
@@ -696,7 +698,8 @@ class Krige(Field):
             the position tuple of the conditions (x, [y, z]). Default: current.
         cond_val : :class:`numpy.ndarray`, optional
             the values of the conditions (nan values will be ignored).
-            Can be 2D with shape ``(field_no, cond_no)`` for local kriging.
+            Can be 2D with shape ``(field_no, cond_no)`` for local kriging
+            (see :any:`Krige`).
             Default: current.
         ext_drift : :class:`numpy.ndarray` or :any:`None`, optional
             the external drift values at the given conditions (only for EDK)
