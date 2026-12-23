@@ -109,6 +109,23 @@ class TestLatLon(unittest.TestCase):
         self.assertLess(_rel_err(mod.var, self.cmod.var), 0.1)
         self.assertLess(_rel_err(mod.len_scale, self.cmod.len_scale), 0.1)
 
+    def test_vario_est_keeps_bin_edges(self):
+        # the given bin edges should not be rescaled in place
+        bin_edges = np.linspace(0, 800, 5)
+        bin_edges_in = bin_edges.copy()
+        kwargs = {"latlon": True, "geo_scale": gs.KM_SCALE}
+        pos = (self.data[:, 0], self.data[:, 1])
+        bin_center_1, emp_vario_1 = gs.vario_estimate(
+            pos, self.data[:, 2], bin_edges, **kwargs
+        )
+        np.testing.assert_array_equal(bin_edges, bin_edges_in)
+        # re-using the bin edges should give the same variogram
+        bin_center_2, emp_vario_2 = gs.vario_estimate(
+            pos, self.data[:, 2], bin_edges, **kwargs
+        )
+        np.testing.assert_allclose(bin_center_2, bin_center_1)
+        np.testing.assert_allclose(emp_vario_2, emp_vario_1)
+
     def test_krige(self):
         bin_max = np.deg2rad(8)
         bin_edges = np.linspace(0, bin_max, 5)
