@@ -342,8 +342,8 @@ def vario_estimate(
         )
         bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2.0
     if latlon:
-        # internally we always use radians
-        bin_edges /= geo_scale
+        # internally we always use radians (keep the given bin edges intact)
+        bin_edges = bin_edges / geo_scale
     # normalize field
     norm_field_out = remove_trend_norm_mean(
         *(pos, field, mean, normalizer, trend),
