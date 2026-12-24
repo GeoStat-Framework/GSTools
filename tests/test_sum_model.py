@@ -157,7 +157,7 @@ class TestSumModel(unittest.TestCase):
         model = m1 + m2 + m3
         srf = gs.SRF(model, mean=0, seed=199702212)
         field = srf((x, y))
-        self.assertAlmostEqual(np.var(field), 3.7, places=1)
+        self.assertAlmostEqual(np.var(field), 3.6, places=1)
         # used for test_fit (see below)
         # bin_center, gamma = gs.vario_estimate((x, y), field, max_dist=50, bin_no=100)
 

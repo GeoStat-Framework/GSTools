@@ -38,6 +38,11 @@ All notable changes to **GSTools** will be documented in this file.
   - post-processing passes configured with `PostProcessing`, which can override search settings for the passes
   - gallery of examples (`examples/13_mps`) with saved results
 
+### Bugfixes
+
+- clip negative numerical noise of the spectral density in `spectral_rad_pdf` to zero instead of taking its absolute value [#426](https://github.com/GeoStat-Framework/GSTools/issues/426)
+  - the MCMC sampling of `RandMeth` diverged for some models, e.g. `Spherical`, `Linear`, `Circular` and `Stable`, so their fields for a given seed can change
+
 ## [1.7.0] - Morphic Mint - 2025-04
 
 ### Enhancements

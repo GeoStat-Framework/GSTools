@@ -395,6 +395,15 @@ class TestCovModel(unittest.TestCase):
         self.assertTrue(np.isinf(Gaussian(var=0.0).roughness))
         self.assertAlmostEqual(Gau_cor().roughness, 2.0, places=2)
 
+    def test_spectral_rad_pdf_negative_density(self):
+        # the hankel transform returns negative noise for large wave numbers
+        r = np.linspace(30, 300, 100)
+        for dim in [1, 2, 3]:
+            model = Spherical(dim=dim)
+            negative = model.spectral_density(r) < 0
+            self.assertTrue(np.any(negative))
+            self.assertTrue(np.all(model.spectral_rad_pdf(r)[negative] == 0))
+
     def test_rescale(self):
         model1 = Exponential()
         model2 = Exponential(rescale=2.1)
