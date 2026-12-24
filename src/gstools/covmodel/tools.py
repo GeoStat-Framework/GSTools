@@ -393,11 +393,11 @@ def spectral_rad_pdf(model, r):
         r_gz = np.logical_not(np.isclose(r, 0))
         # to prevent numerical errors, we just calculate where r>0
         res = np.zeros_like(r, dtype=np.double)
-        res[r_gz] = rad_fac(model.dim, r[r_gz]) * np.abs(
-            model.spectral_density(r[r_gz])
+        res[r_gz] = rad_fac(model.dim, r[r_gz]) * model.spectral_density(
+            r[r_gz]
         )
     else:
-        res = rad_fac(model.dim, r) * np.abs(model.spectral_density(r))
+        res = rad_fac(model.dim, r) * model.spectral_density(r)
     # prevent numerical errors in hankel for small r values (set 0)
     res[np.logical_not(np.isfinite(res))] = 0.0
     # prevent numerical errors in hankel for big r (set non-negative)
