@@ -240,6 +240,20 @@ class TestSumModel(unittest.TestCase):
         mod.set_len_weights([1, 1, 2], len_scale=10)
         np.testing.assert_array_almost_equal(mod.len_scales, [7.5, 7.5, 15])
 
+    def test_len_weights_skip_unequal_vars(self):
+        # total len_scale is the mean of the sub-lens weighted by variance
+        mod = gs.Gaussian(var=1, len_scale=10)
+        mod += gs.Gaussian(var=2, len_scale=5) + gs.Gaussian(var=5)
+        mod.set_len_weights([1, 1], skip=[0], len_scale=20)
+        # (1 * 10 + 2 * 37.5 + 5 * 15) / 8 = 20
+        np.testing.assert_allclose(mod.len_scales, [10, 37.5, 15])
+        self.assertAlmostEqual(mod.len_scale, 20)
+        # models without variance are skipped automatically
+        mod = gs.Gaussian(var=0, len_scale=10) + gs.Gaussian(var=2)
+        mod.set_len_weights([1, 1], len_scale=20)
+        np.testing.assert_allclose(mod.len_scales, [10, 20])
+        self.assertAlmostEqual(mod.len_scale, 20)
+
 
 if __name__ == "__main__":
     unittest.main()
