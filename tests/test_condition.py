@@ -2,6 +2,7 @@
 
 import unittest
 from copy import copy
+from unittest.mock import patch
 
 import numpy as np
 
@@ -153,6 +154,60 @@ class TestCondition(unittest.TestCase):
         field1 = crf1(self.pos, seed=19970221)
         field2 = crf2(self.pos)
         self.assertTrue(np.all(np.isclose(field1, field2)))
+
+    def test_ext_drift_change(self):
+        pos = [0.0, 1.0, 3.0, 5.0, 7.0, 9.0]
+        drift_1 = np.array([1.0, 1.0, 1.5, 2.0, 2.5, 3.0])
+        drift_2 = np.array([9.0, 1.0, 8.0, 2.0, 7.0, 3.0])
+
+        def new_crf():
+            krige = gs.krige.ExtDrift(
+                gs.Gaussian(dim=1, len_scale=2),
+                cond_pos=[1.0, 5.0, 9.0],
+                cond_val=[1.0, 2.0, 4.0],
+                ext_drift=[1.0, 2.0, 3.0],
+            )
+            return gs.CondSRF(krige, seed=1)
+
+        ref_1 = new_crf()(pos, ext_drift=drift_1)
+        ref_2 = new_crf()(pos, ext_drift=drift_2)
+        self.assertFalse(np.allclose(ref_1, ref_2))
+
+        crf = new_crf()
+        np.testing.assert_allclose(crf(pos, ext_drift=drift_1), ref_1)
+        np.testing.assert_allclose(crf(pos, ext_drift=drift_2), ref_2)
+        # same array altered in place
+        drift = drift_1.copy()
+        np.testing.assert_allclose(crf(pos, ext_drift=drift), ref_1)
+        drift[:] = drift_2
+        np.testing.assert_allclose(crf(pos, ext_drift=drift), ref_2)
+        # fields stored with different names
+        name_1, name_2 = [["f", "r", n] for n in ("krige_1", "krige_2")]
+        crf(pos, ext_drift=drift_1, store=name_1)
+        crf(pos, ext_drift=drift_2, store=name_2)
+        field = crf(pos, ext_drift=drift_2, store=name_1)
+        np.testing.assert_allclose(field, ref_2)
+
+    def test_ext_drift_reuse(self):
+        krige = gs.krige.ExtDrift(
+            gs.Gaussian(dim=1, len_scale=2),
+            cond_pos=[1.0, 5.0, 9.0],
+            cond_val=[1.0, 2.0, 4.0],
+            ext_drift=[1.0, 2.0, 3.0],
+        )
+        crf = gs.CondSRF(krige, seed=1)
+        pos = [0.0, 3.0, 7.0]
+        drift = [1.0, 1.5, 2.5]
+        with patch.object(
+            type(krige),
+            "__call__",
+            autospec=True,
+            side_effect=type(krige).__call__,
+        ) as call:
+            crf(pos, ext_drift=drift)
+            crf(pos, seed=2, ext_drift=drift)
+            crf(seed=3)
+        self.assertEqual(call.call_count, 1)
 
 
 if __name__ == "__main__":

@@ -53,6 +53,8 @@ class CondSRF(Field):
         if not isinstance(krige, Krige):
             raise ValueError("CondSRF: krige should be an instance of Krige.")
         self._krige = krige
+        # names of the last kriging fields and the external drift used for them
+        self._krige_source = (None, None, None)
         # initialize attributes
         self._field_names = []
         # initialize private attributes
@@ -120,16 +122,21 @@ class CondSRF(Field):
         # generate the field
         rawfield = np.reshape(self.generator(iso_pos, add_nugget=False), shape)
         # call krige on already set pos (reuse already calculated fields)
+        ext_drift = kwargs.get("ext_drift")
         if (
             not info["deleted"]
             and name[2] in self.field_names
             and krige_name[1] in self.krige.field_names
+            and self._krige_matches(name[2], krige_name[1], ext_drift)
         ):
             reuse = True
             rawkrige, krige_var = self[name[2]], self.krige[krige_name[1]]
         else:
             reuse = False
             rawkrige, krige_var = self.krige(**kwargs)
+            # copy the drift, since the given array could be altered later on
+            drift = None if ext_drift is None else np.array(ext_drift)
+            self._krige_source = (name[2], krige_name[1], drift)
         var_scale, nugget = self.get_scaling(krige_var, shape)
         # store krige field (need a copy to not alter field by reference)
         if not reuse or krige_name[0] not in self.krige.field_names:
@@ -147,6 +154,21 @@ class CondSRF(Field):
             name=name[0],
             process=post_process,
             save=save[0],
+        )
+
+    def _krige_matches(self, raw_name, var_name, ext_drift):
+        """Check if the stored kriging fields belong to the given drift.
+
+        Without a given drift, the stored fields are always reused, so a new
+        seed can be set without passing the drift again.
+        """
+        if ext_drift is None:
+            return True
+        last_raw, last_var, last_drift = self._krige_source
+        return (
+            (raw_name, var_name) == (last_raw, last_var)
+            and last_drift is not None
+            and np.array_equal(last_drift, ext_drift)
         )
 
     def get_scaling(self, krige_var, shape):
