@@ -106,7 +106,7 @@ class Generator(ABC):
     @property
     def zero_var(self):
         """:class:`bool`: Whether Covariance model has zero variance."""
-        return np.isclose(self.model.var, 0)
+        return self.model.var == 0
 
     @property
     @abstractmethod

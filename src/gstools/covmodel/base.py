@@ -1173,7 +1173,7 @@ class CovModel:
         """:any:`float`: roughness information of the model. Zero for any present nugget."""
         if self.nugget > 0:
             return 0.0
-        if np.isclose(self.var, 0):
+        if self.var == 0:
             return np.inf
         if hasattr(self, "_roughness"):
             return self._roughness()
@@ -1664,7 +1664,7 @@ class SumModel(CovModel):
     def ratios(self):
         """:class:`numpy.ndarray`: Variance ratios of the sub-models."""
         var = self.var
-        if np.isclose(var, 0) and len(self) > 0:
+        if var == 0 and len(self) > 0:
             return np.full(len(self), 1 / len(self))
         return np.array([mod.var / var for mod in self.models])
 
