@@ -427,6 +427,13 @@ class TestCovModel(unittest.TestCase):
         with self.assertWarns(AttributeWarning):
             JBessel(dim=3, nu=0.5)
 
+    def test_integral_scale_of_extreme_len_scales(self):
+        for len_scale in (1e-3, 1.0, 1e6):
+            model = Spherical(dim=2, len_scale=len_scale)
+            np.testing.assert_allclose(model.integral_scale, 0.375 * len_scale)
+        model = Spherical(dim=2, integral_scale=1e5)
+        np.testing.assert_allclose(model.len_scale, 1e5 / 0.375)
+
 
 if __name__ == "__main__":
     unittest.main()
