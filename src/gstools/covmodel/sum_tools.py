@@ -210,7 +210,7 @@ def sum_set_len_weights(summod, weights, skip=None, len_scale=None):
     for i in ids:
         if i in skip:
             continue
-        len_scales[i] = len_diff * weights[j] / weights_sum / summod.ratios[j]
+        len_scales[i] = len_diff * weights[j] / weights_sum / summod.ratios[i]
         j += 1
     summod.len_scales = len_scales
 
