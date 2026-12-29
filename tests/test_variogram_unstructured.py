@@ -236,6 +236,36 @@ class TestVariogramUnstructured(unittest.TestCase):
         for i in range(len(gamma1)):
             self.assertAlmostEqual(gamma1[i], gamma2[i], places=2)
 
+    def test_no_data_unit_scaling(self):
+        pos = np.arange(4.0)
+        bins = [0.0, 1.5, 2.5]
+        values = np.array([0.0, 1.0, 3.0, 6.0])
+
+        for scale in (1.0, 1e-9):
+            field = values * scale
+            _, gamma, counts = gs.vario_estimate(
+                pos, field, bins, no_data=0.0, return_counts=True
+            )
+            _, masked_gamma, masked_counts = gs.vario_estimate(
+                pos,
+                field,
+                bins,
+                mask=field == 0.0,
+                return_counts=True,
+            )
+
+            np.testing.assert_array_equal(counts, [2, 1])
+            np.testing.assert_array_equal(counts, masked_counts)
+            np.testing.assert_allclose(
+                gamma,
+                np.array([3.25, 12.5]) * scale**2,
+                rtol=1e-12,
+                atol=0.0,
+            )
+            np.testing.assert_allclose(
+                gamma, masked_gamma, rtol=1e-12, atol=0.0
+            )
+
     def test_direction_axis(self):
         field = np.ma.array(self.field)
         field.mask = np.abs(field) < 0.1

@@ -302,7 +302,10 @@ def vario_estimate(
         pnt_cnt = len(pos[0])  # pnt cnt reduced now
     # set no_data values
     if not np.isnan(no_data):
-        field[np.isclose(field, float(no_data))] = np.nan
+        # A missing-data marker is a sentinel and must match exactly. Using
+        # ``np.isclose`` here makes the result depend on the units of the
+        # field because its default absolute tolerance is nonzero.
+        field[field == float(no_data)] = np.nan
     # set directions
     dir_no = 0
     if direction is not None and dim > 1:
@@ -451,9 +454,7 @@ def vario_estimate_axis(
            "Geostatistics for environmental scientists.",
            John Wiley & Sons. (2007)
     """
-    missing_mask = (
-        np.isnan(field) if np.isnan(no_data) else np.isclose(field, no_data)
-    )
+    missing_mask = np.isnan(field) if np.isnan(no_data) else field == no_data
     missing = np.any(missing_mask)
     masked = np.ma.is_masked(field) or missing
     if masked:
