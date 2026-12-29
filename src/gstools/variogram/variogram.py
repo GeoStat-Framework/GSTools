@@ -302,7 +302,7 @@ def vario_estimate(
         pnt_cnt = len(pos[0])  # pnt cnt reduced now
     # set no_data values
     if not np.isnan(no_data):
-        field[np.isclose(field, float(no_data))] = np.nan
+        field[np.isclose(field, float(no_data), atol=0.0)] = np.nan
     # set directions
     dir_no = 0
     if direction is not None and dim > 1:
@@ -452,7 +452,9 @@ def vario_estimate_axis(
            John Wiley & Sons. (2007)
     """
     missing_mask = (
-        np.isnan(field) if np.isnan(no_data) else np.isclose(field, no_data)
+        np.isnan(field)
+        if np.isnan(no_data)
+        else np.isclose(field, no_data, atol=0.0)
     )
     missing = np.any(missing_mask)
     masked = np.ma.is_masked(field) or missing
