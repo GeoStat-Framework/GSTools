@@ -427,6 +427,22 @@ class TestCovModel(unittest.TestCase):
         with self.assertWarns(AttributeWarning):
             JBessel(dim=3, nu=0.5)
 
+    def test_spectral_rad_ppf_inverts_cdf(self):
+        probs = np.array([0.0, 0.1, 0.25, 0.5, 0.75, 0.9])
+        for Model in (Gaussian, Exponential):
+            for dim in (1, 2):
+                model = Model(dim=dim, len_scale=2.5)
+                radii = model.spectral_rad_ppf(probs)
+                self.assertAlmostEqual(radii[0], 0.0)
+                self.assertTrue(np.all(np.diff(radii) > 0))
+                np.testing.assert_allclose(
+                    model.spectral_rad_cdf(radii), probs, atol=1e-12
+                )
+        # boundary at u=1 for 2D Exponential
+        exp2d = Exponential(dim=2, len_scale=2.5)
+        self.assertTrue(np.isinf(exp2d.spectral_rad_ppf(1.0)))
+        self.assertAlmostEqual(exp2d.spectral_rad_ppf(0.0), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

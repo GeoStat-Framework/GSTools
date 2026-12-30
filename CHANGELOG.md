@@ -38,6 +38,11 @@ All notable changes to **GSTools** will be documented in this file.
   - post-processing passes configured with `PostProcessing`, which can override search settings for the passes
   - gallery of examples (`examples/13_mps`) with saved results
 
+### Bugfixes
+
+- `Exponential.spectral_rad_ppf` is now the inverse of `spectral_rad_cdf` in 2D (it returned the value for `1 - u`) [#429](https://github.com/GeoStat-Framework/GSTools/pull/429)
+  - 2D fields generated with an `Exponential` model change for a given seed, their statistics do not
+
 ## [1.7.0] - Morphic Mint - 2025-04
 
 ### Enhancements
