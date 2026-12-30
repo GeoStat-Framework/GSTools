@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from gstools import (
+    SRF,
     Circular,
     CovModel,
     Cubic,
@@ -426,6 +427,15 @@ class TestCovModel(unittest.TestCase):
         # corner case for JBessel model
         with self.assertWarns(AttributeWarning):
             JBessel(dim=3, nu=0.5)
+
+    def test_small_variances(self):
+        x = np.linspace(0, 100, 50)
+        ref = SRF(Exponential(dim=1, len_scale=5), seed=1)(x)
+        field = SRF(Exponential(dim=1, var=1e-10, len_scale=5), seed=1)(x)
+        np.testing.assert_allclose(field, ref * 1e-5)
+        model = Exponential(var=9e-10) + Exponential(var=1e-10)
+        np.testing.assert_allclose(model.ratios, [0.9, 0.1])
+        self.assertNotEqual(Exponential(var=1e-10), Exponential(var=9e-10))
 
 
 if __name__ == "__main__":

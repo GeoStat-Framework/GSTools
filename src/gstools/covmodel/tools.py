@@ -584,7 +584,7 @@ def compare(this, that):
         return False
     equal = True
     equal &= this.name == that.name
-    equal &= np.isclose(this.var, that.var)
+    equal &= np.isclose(this.var, that.var, atol=0)
     equal &= np.isclose(this.nugget, that.nugget)
     equal &= np.isclose(this.len_scale, that.len_scale)
     equal &= np.all(np.isclose(this.anis, that.anis))
