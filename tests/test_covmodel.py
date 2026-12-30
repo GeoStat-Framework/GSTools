@@ -435,6 +435,7 @@ class TestCovModel(unittest.TestCase):
         np.testing.assert_allclose(field, ref * 1e-5)
         model = Exponential(var=9e-10) + Exponential(var=1e-10)
         np.testing.assert_allclose(model.ratios, [0.9, 0.1])
+        self.assertNotEqual(Exponential(var=1e-10), Exponential(var=9e-10))
 
 
 if __name__ == "__main__":
