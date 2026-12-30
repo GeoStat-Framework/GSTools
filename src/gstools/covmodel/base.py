@@ -487,7 +487,8 @@ class CovModel:
     def calc_integral_scale(self):
         """Calculate the integral scale of the isotrope model."""
         # integrate in units of len_rescaled, quad misses very small/large scales
-        scale = self.len_rescaled
+        # truncated power law models also decay on the scale of len_low
+        scale = self.len_rescaled + getattr(self, "len_low_rescaled", 0.0)
         return (
             integral(lambda h: self.correlation(h * scale), 0, np.inf)[0]
             * scale

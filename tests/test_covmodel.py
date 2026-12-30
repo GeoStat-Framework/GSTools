@@ -433,6 +433,9 @@ class TestCovModel(unittest.TestCase):
             np.testing.assert_allclose(model.integral_scale, 0.375 * len_scale)
         model = Spherical(dim=2, integral_scale=1e5)
         np.testing.assert_allclose(model.len_scale, 1e5 / 0.375)
+        # truncated power law: the decay is set by len_low here
+        model = TPLGaussian(dim=2, len_scale=1e-3, len_low=100)
+        np.testing.assert_allclose(model.integral_scale, 88.623, rtol=1e-4)
 
 
 if __name__ == "__main__":
