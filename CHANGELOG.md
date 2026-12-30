@@ -4,6 +4,10 @@ All notable changes to **GSTools** will be documented in this file.
 
 ## [Unreleased] - ?
 
+### Bugfixes
+
+- `integral_scale` was wrong for very small or large `len_scale` when computed numerically [#436](https://github.com/GeoStat-Framework/GSTools/issues/436)
+
 ### Changes
 
 - drop Cython backend and use Rust as the only backend [#420](https://github.com/GeoStat-Framework/GSTools/pull/420)
